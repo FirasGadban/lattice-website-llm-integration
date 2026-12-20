@@ -1,25 +1,43 @@
-# Lattice Maker — LLM & MCP Architecture (Milestone 1)
+# Lattice Maker: LLM & MCP Architecture (Milestone 1)
 
-> **Scope:** Architecture & LLM interface only — **no implementation code**.
-> **Reference:** `docs/הטמעה של מודל שפה באתר.docx`
-> **Stack:** **Official Python `mcp` SDK** (local-only) · **Pydantic** (built into `mcp`) · **Thin OpenAI-Compatible Agent Loop** (OpenRouter cloud + Ollama / vLLM / LM Studio local)
+> **Scope:** Architecture and LLM interface only, no implementation code.
+> **Brief:** `docs/הטמעה של מודל שפה באתר.docx`
+> **Status:** Revision 2, ready for supervisor review. Decisions needed are in [section 10](#10-decisions-needed).
+> **Stack:** Python `mcp` SDK 2.x, in-process · Pydantic · a small agent loop on the `openai` SDK (OpenRouter in the cloud; Ollama, vLLM or LM Studio locally)
 
 ---
 
-## 1. Core Stack & "On-Top" Principle
+## 1. What We Are Building
 
-Our LLM/MCP system is a **non-invasive layer on top of the existing Lattice Maker app**:
+A user can create or edit a lattice by chatting, by using the existing controls, or by mixing both. Both routes change the same workspace, pass the same validation, and appear in the same history.
 
-- **Normal users (no chat):** Use the **exact existing code** (`ToolPage.tsx` → `main.py` → `MSDLL64.dll`) untouched — zero extra calls, zero LLM dependency, all existing tests stay green. If the LLM is offline, the site still works 100% normally.
-- **Chat users:** Sending a prompt activates the layer on top. React attaches a lightweight snapshot of its current state (`current_ui_state` + `recent_ui_edits`), the Agent + Local MCP executes validated actions against the existing engine, and pushes `workspace_state_patch` + 3D results back to React.
+### Principles
 
-| Piece | Role | Why |
-| :--- | :--- | :--- |
-| **Python `mcp` SDK** *(local-only)* | Internal MCP Server (`stdio` / loopback) exposing all app capabilities as Tools & Resources. Never exposed externally. | Standard, clean boundary between the LLM and app; easy to test locally in Milestone 2–3. |
-| **Pydantic** *(built into `mcp`)* | **Quality control:** generates MCP JSON schemas and validates every action (types, bounds, geometric invariants). | Single source of truth; blocks invalid inputs before touching state or `MSDLL64.dll`. |
-| **Thin OpenAI-Compatible Agent (`openai` SDK)** | **Brain:** dynamically loads tools via `mcp.list_tools()`, sends prompt + state to LLM, handles Pydantic retries, streams reply. | One standard API covers **OpenRouter** (cloud) AND **Ollama / vLLM / LM Studio** (local) via `base_url` + `api_key` + `model`. |
+1. **One state, one history.** Every committed change, from the GUI or the chat, becomes an `Action` on the server's `WorkspaceState`. This is the brief's core requirement, so it applies to users who never open the chat too.
+2. **The site works without the LLM.** Nothing in the normal GUI path waits for the LLM. If the model is offline or `LLM_ENABLED=false`, only the chat is unavailable.
+3. **Small, listed changes to existing code.** The core is not untouched: a few changes are required, and all of them are in [section 7](#7-changes-to-existing-code).
+4. **The browser starts every preview.** The LLM changes state, React applies the change, and React's existing code requests the preview. The agent never competes for the preview lane.
+5. **The LLM sees parameters, not geometry.** Surface files and meshes never enter the prompt.
 
-> **Note on DSPy:** Evaluated per project guidelines. Modern OpenRouter and local Ollama/vLLM models support native MCP tool calling directly over the OpenAI-compatible API, so a thin native loop avoids extra abstraction and keeps debugging/streaming simple (*"Prefer simplicity over clever solutions"*). Because the agent is decoupled from the MCP server, DSPy can still be plugged into `agent/` later (Milestone 3) *only if* small local models need automated few-shot optimization.
+### How this maps to the brief
+
+| Brief | Here |
+| :--- | :--- |
+| LLM: prompt in, JSON work plan out | Agent loop. The "work plan" is the ordered list of JSON tool calls the model emits. |
+| Executor | Action Layer + Engine Gateway |
+| UI update | `workspace_state_patch` event applied by React |
+| Chat and session management | Chat service + SQLite store |
+| Shared Action Layer, source/parameters/result recorded | `Action` record ([section 4.3](#43-action-record)) |
+| Local (several models) or cloud | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` |
+
+### Technology choices
+
+| Piece | Why |
+| :--- | :--- |
+| **Python `mcp` SDK, pinned to 2.x** | Standard tool definitions and discovery, and other MCP clients could be supported later. The brief does not require MCP. If it proves to be overhead, tools can call the Action Layer directly without changing anything else. Version 2 renamed `FastMCP` to `MCPServer`, so most older examples do not apply. |
+| **Pydantic** | One definition gives both the tool's JSON schema and its validation. |
+| **`openai` SDK** | One client for OpenRouter, Ollama, vLLM and LM Studio. The agent converts MCP tool definitions to OpenAI function definitions; models do not speak MCP themselves. |
+| **No DSPy for now** | A direct loop is simpler to debug. Reconsider in Milestone 3 only if small local models fail the test scenarios. |
 
 ---
 
@@ -27,201 +45,464 @@ Our LLM/MCP system is a **non-invasive layer on top of the existing Lattice Make
 
 ```mermaid
 flowchart TD
-    subgraph Browser["React Frontend (react_frontend)"]
-        GUI["Existing GUI (LatticeMenu, TileMenu, Toolbar)"]
-        Viewer["Existing 3D Viewer (ViewerScene + TileCard)"]
-        Chat["Chat Panel (Future Milestone 5-6)"]
+    subgraph Browser["React frontend"]
+        GUI["Existing controls"]
+        Viewer["Existing 3D viewer"]
+        Chat["Chat panel (Milestone 6)"]
     end
 
-    subgraph OnTop["New Layer ON TOP (Activates Only on Chat)"]
-        Agent["Thin Agent Loop + Chat/Session Manager"]
-        Models["OpenAI-Compatible LLM (OpenRouter Cloud | Ollama / vLLM / LM Studio Local)"]
-        Pydantic["Pydantic Quality Control (Schemas, Bounds, Geometry Rules)"]
-        MCP["Local MCP Server (Internal Only — Python mcp SDK: Tools & Resources)"]
-        Actions["Action Layer + Session WorkspaceState & Undo History"]
+    subgraph Flask["Flask process (main.py)"]
+        Routes["Existing handlers"]
+        Actions["Action Layer: validate, apply, record"]
+        State["WorkspaceState + SurfaceStore"]
+        DB["SQLite: chats, actions"]
+        Agent["Agent loop"]
+        MCP["MCP server (in-process)"]
+        Gateway["Engine Gateway"]
+        LaneA["Lane A: queue, dll_main (builds)"]
+        LaneB["Lane B: dll_background (previews)"]
     end
 
-    subgraph Existing["Existing Lattice Maker Backend (Unchanged Core)"]
-        Routes["Existing Flask / Socket.IO Handlers (main.py)"]
-        LaneA["Lane A: CalcQueueManager -> dll_main (Full Lattice Build)"]
-        LaneB["Lane B: BackgroundDllLane -> dll_background (Tile, IGS->OBJ, Macro)"]
-        Disk["Disk (samples/igs, client_data, last_results, calc_log)"]
-    end
+    LLM["LLM: OpenRouter or local server"]
 
-    %% Untouched Normal Path
-    GUI -->|"Normal clicks (no chat): existing path untouched"| Routes
+    GUI -->|"ui_action (record)"| Actions
+    GUI -->|"existing calculate / preview events"| Routes
     Routes --> LaneA
     Routes --> LaneB
+    Routes -->|"record GUI build"| Actions
 
-    %% On-Top Chat & MCP Path
-    Chat -->|"Prompt + current UI state snapshot"| Agent
-    Agent <-->|"Chat + Tool Calls"| Models
-    Agent -->|"Local MCP Tool Call"| Pydantic
-    Agent -->|"Local MCP Resource Read"| MCP
-    Pydantic -->|"Valid"| MCP
-    Pydantic -.->|"Validation Error (Self-Correct)"| Agent
-    MCP -->|"Action (source: llm)"| Actions
-    Actions -->|"Heavy Build"| LaneA
-    Actions -->|"Fast Preview"| LaneB
+    Chat -->|"chat_message"| Agent
+    Agent <-->|"messages + tool calls"| LLM
+    Agent -->|"call tool"| MCP
+    MCP --> Actions
+    Actions <--> State
+    Actions --> DB
+    Actions -->|"build"| Gateway
+    Gateway --> LaneA
 
-    LaneA <--> Disk
-    LaneB <--> Disk
-
-    %% Live Sync Back to Browser
-    Actions -->|"Socket.IO: workspace_state_patch"| GUI
-    Actions -->|"Socket.IO: workspace_state_patch"| Viewer
-    LaneA -->|"Existing Socket.IO: queue_status, update, result"| Viewer
-    LaneB -->|"Existing Socket.IO: result (tile / macro)"| Viewer
-    Agent -->|"Reply + Action Summary"| Chat
+    Actions -->|"workspace_state_patch"| GUI
+    LaneA -->|"queue_status, update, result"| Viewer
+    LaneB -->|"preview result"| Viewer
+    Agent -->|"chat_event"| Chat
 ```
+
+### Why MCP runs in-process
+
+The tools need the live queue, sockets and workspace state, which exist only inside the Flask process. A separate `stdio` process could not reach them, and importing `main.py` a second time fails because the background DLL copy is locked.
+
+- The agent connects with the SDK's in-memory client: `Client(server)`. No port is opened.
+- Each chat turn runs in its own worker thread with its own event loop. This was checked with `mcp` 2.4.0: two threads each ran a server and client side by side, and a blocking tool did not stall the loop.
+- The server is created per turn and bound to one workspace. **Tools have no workspace or session argument**, so the model cannot reach another user's data.
+- A `stdio` entry point with a fake engine can be added for trying tools in MCP Inspector. It must not import `main.py`.
 
 ---
 
-## 3. Synchronized GUI + Chat Without Slowing Down Normal Use
+## 3. Keeping GUI and Chat in Sync
 
-- **Lazy State Sync on Chat:** While the user clicks normally in React, `ToolPage.tsx` works as usual (recording a tiny local log of committed UI edits). The instant the user sends a chat message, React sends `{prompt, current_ui_state, recent_ui_edits}` so the backend's `WorkspaceState` + `ActionHistory` immediately reflects every manual slider/color/file change.
-- **Unified Action History & Undo:** Both manual edits (`source: "ui"`) and MCP tool calls (`source: "llm"`) share one `WorkspaceState` schema and undo/redo stack.
-- **Live LLM → UI Push:** Every MCP tool execution emits `workspace_state_patch` (and normal `result` mesh events) over Socket.IO, updating `LatticeMenu`, `TileMenu`, `Toolbar`, and `ViewerScene` live so the user can grab any slider right after.
-- **No Heavy Payloads in LLM Context:** Raw `.igs` files stay on disk (`samples/igs/` or `client_data/<session_id>/`); `.obj` meshes stream over Socket.IO. The LLM only sees compact IDs, parameter diffs, timings, and download tokens.
+### Who owns what
 
-### End-to-End Flow (Chat Build → Normal GUI Edit → Chat Follow-Up → Undo)
+The server's `WorkspaceState` is the shared record. React keeps its current local state so controls stay instant, and the two exchange changes:
+
+| Direction | How |
+| :--- | :--- |
+| **GUI → server** | React sends `ui_action` when a change is *committed* (mouse-up, Enter, file loaded), never while dragging. The server applies it, records it and acknowledges it. |
+| **Chat → GUI** | Each applied action emits `workspace_state_patch`. React applies it to the same state the controls use, without sending a `ui_action` back. |
+| **GUI build** | The existing `calculate` event is unchanged. The server records it as an action. If its arguments differ from the stored state, the event wins and the state is corrected. |
+
+A failure while recording a GUI action is logged and never blocks the GUI. The next `calculate` or a full resync repairs any difference.
+
+### Ordering and conflicts
+
+- **Order:** Socket.IO handlers run on separate threads, so arrival order is not guaranteed. React sends `ui_action`s one at a time, waiting for each acknowledgement, and sends `chat_message` only when none are pending.
+- **Versions:** every applied action increases `state_version`. If React sees a gap, it requests the full state.
+- **The user wins:** if the user changes a field while the agent is working, an LLM action on that field is refused with `CONFLICT`. The agent then re-reads the state and decides again.
+- **One turn at a time** per workspace. The user can cancel it. Actions already applied stay applied and can be undone.
+
+### Previews after a chat change
+
+Applying a patch uses React's existing paths:
+
+- A new surface is handled like an upload: the server sends the file, then React converts it and requests the shape preview.
+- A new extrusion length already triggers the shape preview.
+- A tile change calls the existing `calculateTile`.
+
+A GUI Calculate therefore also works on a surface the chat loaded.
+
+### Undo and redo
+
+- Covers parameters, surfaces and viewer settings, whichever side made the change. One tool call is one undo step, and a new action clears the redo list.
+- Undo does not rebuild. Each build stores the geometry parameters and surfaces it used. It is **current** when they match the state and **out of date** when they do not.
+- Exporting an out-of-date build is allowed, but the tool reports it and the agent must say so.
+
+### Example
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant UI as React UI (Existing + Chat)
-    participant Agent as Thin Agent + LLM
-    participant MCP as Local MCP + Pydantic
-    participant Core as Action Layer + State
-    participant DLL as Existing Engine (Lane A / B)
+    participant UI as React
+    participant Agent as Agent + LLM
+    participant Act as Action Layer
+    participant Eng as Engine (Lane A)
 
     User->>UI: "Extrude DiskSimpleSrf by 15, cross tile 4x4x6, blue, build it"
-    UI->>Agent: chat_message(prompt + current_ui_state)
-    Agent->>MCP: Call configure_lattice(...)
-    MCP->>Core: Validate & apply Action(source="llm")
-    Core->>DLL: Lane B previews (iges2obj, macro, tile)
-    Core-->>UI: workspace_state_patch + preview meshes
-    Agent->>MCP: Call calculate_lattice()
-    MCP->>DLL: Lane A CalcQueueManager -> dll_main
-    DLL-->>UI: Existing queue_status / progress / result (OBJ + token)
-    Agent-->>UI: "Built 4x4x6 cross lattice (export ready)."
+    UI->>Agent: chat_message
+    Agent->>Act: configure_lattice(...)
+    Act-->>UI: workspace_state_patch (React refreshes previews)
+    Agent->>Act: set_viewer(mesh_color)
+    Act-->>UI: workspace_state_patch
+    Agent->>Act: calculate_lattice()
+    Act->>Eng: enqueue build
+    Eng-->>UI: queue_status, update, result
+    Eng-->>Act: build finished (callback)
+    Act-->>Agent: status done, face count
+    Agent-->>UI: chat_event (reply)
 
-    Note over User,DLL: User works normally in GUI (existing code only!)
-    User->>UI: Drags Outer Radius slider to 0.30
-    UI->>DLL: Existing calculate_tile -> preview updates (zero LLM calls)
+    User->>UI: Drags Outer Radius to 0.30 and releases
+    UI->>Act: ui_action (no LLM involved)
 
-    Note over User,DLL: User returns to Chat referencing their manual edit
-    User->>UI: "Set inner radius to half of that"
-    UI->>Agent: chat_message(prompt + current_ui_state [outer_radius=0.30])
-    Agent->>MCP: Call set_tile_parameters(inner_radius=0.15)
-    Core-->>UI: workspace_state_patch -> slider moves to 0.15 live!
+    User->>UI: "Set the inner radius to half of that"
+    UI->>Agent: chat_message
+    Agent->>Act: configure_lattice(inner_radius 0.15)
+    Act-->>UI: workspace_state_patch (slider moves)
 ```
 
 ---
 
-## 4. Pydantic State & Validation Rules
+## 4. State, Validation and Records
 
-All constraints match `main.py`, `calculation_params.ts`, `parameters.ts`, `LatticeMenu.tsx`, and `TileMenu.tsx`:
+### 4.1 `WorkspaceState` fields
 
-| Field | Type & Domain | Default | Rules |
+Ranges and defaults follow the **frontend** (`calculation_params.ts`, `parameters.ts`, `LatticeMenu.tsx`). Today `main.py` checks no ranges and has different fallbacks (for example `nt=2`, `g1=0.2`).
+
+| Field | Type and range | Default | Notes |
 | :--- | :--- | :--- | :--- |
-| `calc_mode` | `"extrusion"` \| `"revolution"` \| `"ruling"` | `"extrusion"` | Changing mode clears loaded surfaces & active result |
-| `extrude_length` | float `[0.1, 100.0]` | `10.0` | Valid only in `"extrusion"` mode |
-| `surfaces` | list of `SurfaceRef` (`.igs` only) | `[]` | **1** file for extrusion/revolution, **2** for ruling; strict allowlisted path (no traversal) |
-| `tile_type` | `"cross"` \| `"diagonal"` \| `"cross_diagonal"` | `"diagonal"` | Maps to DLL enum `0`, `1`, `2` |
-| `tile_params` | Named union (converted to 3-double DLL array):<br>• `cross`: `outer_radius [0.01,0.5]`, `inner_radius [0.0,0.5]`<br>• `diagonal`: `center_size [0.01,0.49]`, `end_arm_size [0.01,0.5]`, `arm_smoothing [0.0,1.0]`<br>• `cross_diagonal`: `cross_radius [0.01,0.4]`, `diagonal_relative_radius [0.01,2.0]` | `0.15, 0.05`<br>`0.25, 0.25, 0.30`<br>`0.20, 0.50` | **`cross` invariant:** `inner_radius < outer_radius` (strict). Rejects unknown fields (`extra="forbid"`). |
-| `nt1`, `nt2`, `nt3` | integers `[1, 10]` | `1, 1, 10` | `0,0,0` reserved strictly for internal silent macro preview |
-| `g1`, `g2` | floats `[0.1, 2.5]` | `1.0, 1.0` | Linear arm-thickness grading along Z |
-| `mesh_color`, `background_color` | Hex `#RGB` / `#RRGGBB` | `#00aaff`, `#ffffff` | Applied to main viewer & tile preview |
-| `shading_mode` | `"normal"` \| `"gouraud"` \| `"phong"` | `"phong"` | `specular_gray [0,255]` (17) & `shininess [0,200]` (50) apply to `phong` |
-| `camera_mode` | `"perspective"` \| `"orthographic"` | `"perspective"` | Preserves camera transform on switch |
-| `tessellation_tolerance` | float `[0.0, 1.0]` (step `0.05`) | `0.0` | Display preview only (mirrors existing UI; DLL global `MSDLLSetPolyTolerance` kept isolated) |
+| `calc_mode` | `extrusion`, `revolution`, `ruling` | `extrusion` | Changing it clears surfaces and the current build, as the GUI does |
+| `extrude_length` | float 0.1–100 | `10.0` | Extrusion only |
+| `surfaces` | list of `surface_id` | `[]` | 1 for extrusion and revolution, 2 for ruling |
+| `tile_type` | `cross`, `diagonal`, `cross_diagonal` | `diagonal` | Changing it resets tile parameters to that type's defaults unless given |
+| `tile_params` (cross) | `outer_radius` 0.01–0.5, `inner_radius` 0–0.5 | `0.15`, `0.05` | |
+| `tile_params` (diagonal) | `center_size` 0.01–0.49, `end_arm_size` 0.01–0.5, `arm_smoothing` 0–1 | `0.25`, `0.25`, `0.30` | |
+| `tile_params` (cross_diagonal) | `cross_radius` 0.01–0.4, `diagonal_relative_radius` 0.01–2 | `0.20`, `0.50` | |
+| `nt1`, `nt2`, `nt3` | int 1–10 | `1`, `1`, `10` | X, Y, Z counts. `0,0,0` is internal to the shape preview |
+| `g1`, `g2` | float 0.1–2.5 | `1.0`, `1.0` | Arm thickness at the start and end of Z |
+| `mesh_color`, `background_color` | `#RGB` or `#RRGGBB` | `#00aaff`, `#ffffff` | Stored as `#rrggbb` |
+| `shading_mode` | `normal`, `gouraud`, `phong` | `phong` | |
+| `specular_gray`, `shininess` | 0–255, 0–200 | `17`, `50` | Phong only |
+| `camera_mode` | `perspective`, `orthographic` | `perspective` | |
+| `build` | status, `build_id`, `is_current` | `null` | Set by the server only |
 
-**Validation Failures:** Pydantic returns `{error_code, field, message, allowed_constraint, recoverable}`. The Agent retries up to 2 times on LLM schema/formatting mistakes; impossible user requests (e.g., `inner_radius >= outer_radius`) are explained cleanly with zero state mutation.
+Tile parameters are named here and converted to the DLL's ordered array in one place. Unknown fields are rejected.
 
----
+**Left out: tessellation tolerance.** The existing slider has no effect, because `dll_instance.py` never passes the value to the DLL. It gets no field or tool until that is fixed.
 
-## 5. Local MCP Server Specification (Tools & Resources)
+### 4.2 Build safety rules
 
-### 5.1 MCP Resources (Read-Only Context)
+Some values inside the slider ranges crash the DLL. A crash can end the whole Flask process and disconnect every user.
 
-| Resource URI | Returns |
+| Rule | Evidence |
 | :--- | :--- |
-| `lattice://catalog/capabilities` | Dynamically generated from registries/Pydantic: modes, tile types, parameter ranges, defaults, invariants |
-| `lattice://catalog/samples` | All 23 built-in `.igs` files in `samples/igs/` with compatible `calc_mode` tags |
-| `lattice://session/{id}/state` | Current `WorkspaceState` JSON + `state_version` |
-| `lattice://session/{id}/history` | Recent `ActionHistory` (both `"ui"` and `"llm"` actions) |
-| `lattice://system/queue` | Live Lane A queue depth (`waiting / 10`) & busy flag |
+| `cross`: `inner_radius < outer_radius` | Equal or larger values crashed or returned an error |
+| `cross`: `outer_radius × max(g1, g2) ≤ 0.5` | No crash up to 0.50; every run crashed at 0.54 |
+| `diagonal`: `end_arm_size × max(g1, g2) ≤ 0.5` | No crash up to 0.50; every run crashed at 0.525 |
+| `cross_diagonal`: none found | No crash at the corners tested (`cross_radius` 0.2–0.4, `diagonal_relative_radius` 0.5–2, grading 1 and 2.5) |
 
-### 5.2 MCP Tools (18 Tools — Full App Coverage)
+*Measured on the repo DLL: extrusion of `DiskSimpleSrf`, 2×2×3 tiles, 5 runs per point. The limits must be repeated on the production DLL and in the other modes.*
 
-| Group | Tool | Inputs | Engine Lane | Behavior |
-| :--- | :--- | :--- | :--- | :--- |
-| **Inspect** | `get_workspace_state` | *(session)* | State | Returns current `WorkspaceState` |
-| | `list_sample_surfaces` | `calc_mode?` | State | Lists `samples/igs/` + uploaded session surfaces |
-| | `get_action_history` | `limit?`, `source?` | State | Returns recent UI + LLM action records |
-| | `get_queue_status` | *(none)* | State | Checks Lane A availability |
-| **Macro & Surfaces** | `set_calc_mode` | `calc_mode`, `extrude_length?` | State | Switches mode; clears incompatible surfaces/result |
-| | `set_extrusion_length` | `extrude_length` | Lane B | Updates extrusion depth + silent macro preview |
-| | `load_surfaces` | `surfaces` (1 or 2 sample/upload refs) | Lane B | Runs `iges2obj` + silent macro preview (`nt=0,0,0`) |
-| | `remove_surface` | `slot` (`1` \| `2` \| `"all"`) | State | Removes surface(s) & clears stale preview/result |
-| **Tile** | `set_tile_type` | `tile_type`, `tile_params?` | Lane B | Switches tile type + runs `MSDLLGetTile` preview |
-| | `set_tile_parameters` | Named partial params for active tile | Lane B | Merges, validates invariants, refreshes tile preview |
-| **Grid & Grading** | `set_tile_counts` | `nt1?`, `nt2?`, `nt3?` | State | Updates X/Y/Z counts (`1..10`) |
-| | `set_grading` | `g1?`, `g2?` | State | Updates Z grading (`0.1..2.5`) |
-| **Viewer** | `set_viewer_appearance` | `mesh_color?`, `background_color?`, `shading_mode?`, `specular_gray?`, `shininess?`, `camera_mode?` | State (UI) | Instant Socket.IO visual patch |
-| | `reset_display_settings` | *(none)* | State (UI) | Restores default colors & Phong settings |
-| | `set_tessellation_tolerance` | `tolerance` (`0.0..1.0`) | Lane B | Sequential surface re-convert + tile refresh |
-| **Batch** | `configure_lattice` | Any subset of `WorkspaceState` parameters | State + single Lane B pass | **Universal atomic setter:** sets multiple fields in 1 LLM round-trip + 1 undo step |
-| **Build & Export** | `calculate_lattice` | `timeout_seconds?` | **Lane A** (`dll_main`) | Enqueues on `CalcQueueManager`, streams progress, emits OBJ + `download_token` |
-| | `export_lattice` | `format` (`"obj"` \| `"igs"`) | Disk / HTTP | Returns download descriptor for active token (`MSExtrd`/`MSRevolv`/`MSRuled`) |
-| **Recovery** | `undo_action` / `redo_action` | `steps?` (default `1`) | State + Lane B | Reverts/reapplies any `"ui"` or `"llm"` action & syncs UI |
-| | `reset_workspace` | `keep_surfaces?` | State + Lane B | Resets workspace to clean defaults |
+With the default diagonal tile, this limits grading to 2.0, although the slider goes to 2.5.
 
----
+- **LLM actions** that would break a rule are refused and change nothing.
+- **GUI actions** are stored, because the user may be halfway through an edit, and are listed in `build_blockers`.
+- **Builds** are refused while a rule is broken, whoever started them.
 
-## 6. Extensibility Design (Easy for Future Engineers)
+### 4.3 Action record
 
-The architecture is **schema- and registry-driven** — the Agent Loop never hardcodes parameter lists, enum options, or tool names in its prompt. Instead, it discovers everything at runtime via `mcp.list_tools()` and `lattice://catalog/capabilities`:
+```json
+{
+  "action_id": "a_01H...",
+  "source": "llm",
+  "type": "configure_lattice",
+  "conversation_id": "c_01H...",
+  "changes": [{"field": "tile_params.inner_radius", "before": 0.05, "after": 0.15}],
+  "result": "applied",
+  "error": null,
+  "state_version": 18,
+  "created_at": "2026-12-20T10:15:00Z"
+}
+```
 
-| Future Feature Example | What the Next Engineer Edits | What Updates Automatically (Zero Agent / Prompt Edits) |
+`source` is `ui` or `llm`. `result` is `applied`, `rejected` or `failed`. Builds also record `build_id`, duration and outcome.
+
+### 4.4 Errors
+
+```json
+{
+  "error_code": "UNSAFE_GRADING",
+  "field": "g2",
+  "message": "outer_radius 0.30 x grading 2.5 = 0.75, above the limit of 0.5.",
+  "allowed": "g1 and g2 up to 1.66, or outer_radius up to 0.20",
+  "retryable": true
+}
+```
+
+| Code | Meaning | Agent response |
 | :--- | :--- | :--- |
-| **New 3D parameter** *(e.g., 3 filling types: `"solid" \| "hollow" \| "hybrid"`)* | Add **1 typed field** (+ description) to Pydantic `WorkspaceState` / `configure_lattice` + wire into DLL & React UI. | Validation, `configure_lattice` MCP schema, `get_workspace_state`, Undo/Redo, `workspace_state_patch` sync, and LLM awareness. *(Optional dedicated `set_filling_type` tool = 1 tiny wrapper.)* |
-| **New variant of existing feature** *(e.g., 4th tile type or 4th calc mode)* | Add **1 entry** to the central registry (mirroring `TILE_DEFS` / `TILE_TYPE_MAP`). | `set_tile_type`, `set_tile_parameters`, `configure_lattice`, `capabilities` resource, and all validation. |
-| **Brand-new standalone tool** *(e.g., `measure_volume` or `slice_model`)* | Add **1 Pydantic input model + 1 `@mcp.tool()` handler** in `llm_core/mcp_server/`. | Auto-discovered by `mcp.list_tools()` and immediately usable by the LLM. |
+| `INVALID_VALUE` | Wrong type or out of range | Correct and retry, at most twice |
+| `INVALID_RADII`, `UNSAFE_GRADING` | Breaks a build safety rule | Explain and offer the nearest valid values |
+| `MISSING_SURFACE`, `UNKNOWN_SURFACE` | Not enough surfaces, or bad ID | List surfaces or ask the user |
+| `CONFLICT` | User changed the field during the turn | Re-read the state |
+| `QUEUE_FULL` | Lane A has no room | Tell the user to try later |
+| `ENGINE_ERROR` | The DLL reported a failure | Report it, do not retry automatically |
+| `NO_BUILD` | Nothing to export | Offer to build |
+
+Simple type and range failures are caught by the MCP SDK, which returns Pydantic's own text. The agent wraps that text as `INVALID_VALUE`. Cross-field rules are checked in the Action Layer.
 
 ---
 
-## 7. Integration Rules & Module Layout
+## 5. Interfaces
 
-### 7.1 Engine & UI Integration
-- **Local-Only MCP Boundary:** Runs privately inside the backend (`stdio` / loopback); never exposed via nginx or to external users.
-- **Two-Lane DLL Safety:** `calculate_lattice` uses **Lane A** (`CalcQueueManager` → `dll_main`, max 10 waiting); fast previews (`iges2obj`, `calculate_tile`, silent macro) run sequentially on **Lane B** (`BackgroundDllLane` → `dll_background`).
-- **Chat & Session Storage:** Lightweight SQLite store for multi-turn conversations, scrollable history, and session bindings; disconnect/TTL cleanup prevents leaks in `client_data/` and `last_results/`.
-- **Audit Log & React API:** `calc_log/log.jsonl` adds `source` (`"ui"` | `"llm"`) and `action_id`. New chat/sync hooks live strictly inside `react_frontend/src/api/` alongside existing Socket.IO events.
+### 5.1 MCP tools (10)
 
-### 7.2 Proposed Module Boundaries (Milestone 2)
+A short list works better for small local models, so one tool sets all geometry fields.
+
+| Tool | Inputs | Behaviour |
+| :--- | :--- | :--- |
+| `get_workspace` | none | Current state, blockers, build status and queue length |
+| `get_history` | `limit?`, `source?` | Recent actions from both sources |
+| `list_surfaces` | `calc_mode?` | Samples and this workspace's uploads, with IDs |
+| `configure_lattice` | any geometry fields, including `surfaces` | Sets one or many fields as **one action and one undo step**. All or nothing |
+| `set_viewer` | any viewer fields | Colours, shading, camera |
+| `reset_workspace` | `scope`: `viewer` or `all` | Back to defaults |
+| `undo` | `steps?` | See section 3 |
+| `redo` | `steps?` | See section 3 |
+| `calculate_lattice` | none | Builds from the current state; see below |
+| `export_lattice` | `format`: `obj` or `igs` | Sends the browser a download button; reports `is_current` |
+
+**Order inside `configure_lattice`:** mode, then surfaces, then everything else. "Revolve RevolveSrf" is therefore one call.
+
+**Waiting for a build:** `calculate_lattice` returns `done`, `failed`, `rejected` or `running`. A DLL call cannot be interrupted, so after 120 seconds the tool returns `running` and the build continues. The result still reaches the browser, and the agent says the build is in progress.
+
+### 5.2 MCP resources (3)
+
+| URI | Content |
+| :--- | :--- |
+| `lattice://capabilities` | Modes, tile types, ranges, defaults and safety rules, generated from the Pydantic models |
+| `lattice://samples` | Built-in surfaces and the modes they work in |
+| `lattice://workspace` | Same as `get_workspace` |
+
+Models do not read resources by themselves. The agent reads the first and third and puts them in the system prompt at the start of each turn.
+
+### 5.3 Socket.IO events
+
+Socket.IO is already forwarded by nginx, so no new route is needed.
+
+| Direction | Event | Payload |
+| :--- | :--- | :--- |
+| → server | `workspace_open` | `{workspace_id?}`; acknowledged with `{workspace_id, state, conversations}` |
+| → server | `ui_action` | `{type, changes}`; acknowledged with `{state_version, build_blockers}` or an error |
+| → server | `chat_message` | `{conversation_id?, message_id, text}`; no `conversation_id` starts a new chat |
+| → server | `chat_cancel` | `{conversation_id}` |
+| → server | `chat_history` | `{conversation_id, before?}`; acknowledged with one page of messages |
+| → browser | `workspace_state_patch` | `{state_version, action_id, source, changes, build, build_blockers}` |
+| → browser | `surface_loaded` | `{slot, surface_id, name, igs_b64}` |
+| → browser | `chat_event` | `{conversation_id, message_id, type, ...}` with type `status`, `action`, `delta`, `done` or `error` |
+| → browser | `export_ready` | `{download_token, file_type, is_current}` |
+
+`ui_action` types are `set_fields`, `set_surfaces`, `clear_surfaces`, `reset`, `undo` and `redo`. A repeated `message_id` is ignored, so a reconnect cannot run the same request twice.
+
+### 5.4 Agent loop
+
+1. Load the capabilities, current state, changes since the last chat turn, and recent messages.
+2. Send them to the model with the converted tool definitions.
+3. Run the returned tool calls in order through MCP and return the results to the model.
+4. Repeat until the model answers in text or a limit in section 8 is reached.
+
+If the model fails mid-turn, completed actions remain and the user is told which ones ran. The reply must be based on tool results: the agent may only say "built" after a `done` status. It answers in the user's language, including Hebrew.
+
+---
+
+## 6. Surfaces, Sessions and Storage
+
+### Surfaces
+
+| Source | How it gets a `surface_id` |
+| :--- | :--- |
+| **Upload** | The browser already posts each file to `/convert_igs_to_obj`. With an added `workspace_id` field, the server also saves the file and returns its ID. |
+| **Sample** | Fixed ID such as `sample:DiskSimpleSrf`. When used, the server sends the file to the browser with `surface_loaded`. |
+
+Paths are never accepted from the browser or the model, only IDs. Identical uploads are stored once.
+
+**Sample compatibility** must be written down in a small manifest, because the files have no mode tags. Checked on the repo DLL:
+
+- Extrusion and revolution: 22 of 23 samples work. `KnotVas1` fails ("not holding a surface").
+- Ruling, pairs that built: `RuledSrf1+2`, `RuledFat1+2`, `RuledFat3+4`, `RuledOvel1+2`, `RuledOvel1+RuledSrf2`, `DiskRuled+SquareRuled`. `KnotVas1` fails here too.
+
+### Sessions
+
+- The Socket.IO ID changes on every reconnect, so it cannot identify a workspace. The server creates a random `workspace_id`, and the browser keeps it in `sessionStorage` (one per tab).
+- The server maps each socket to its workspace. The ID works like a password: it is never logged, put in a URL or shown to the model.
+- A conversation belongs to one workspace. A new conversation starts with empty chat history but keeps the current model.
+- On reconnect, parameters, surfaces and chat return. Built files are still deleted on disconnect, as today, so `build` becomes `null` and the user must rebuild before exporting.
+
+### Storage
+
+| Data | Where | Kept for |
+| :--- | :--- | :--- |
+| State, chats, actions | SQLite, `llm_data/lattice.db` | 7 days after last use |
+| Uploaded surfaces | `llm_data/surfaces/<workspace>/` | Same |
+| Built files | `last_results/<token>/`, unchanged | Until disconnect or the next build |
+
+`llm_data/` must be added to `.gitignore`.
+
+---
+
+## 7. Changes to Existing Code
+
+All changes to payloads are additive, so the current frontend keeps working.
+
+| # | Where | Change | Why |
+| :-: | :--- | :--- | :--- |
+| 1 | `main.py`: `result`, `update`, `error` | Add `silent` and `build_id` | `result` does not say whether it is a preview. The browser counts its own requests, and a preview dropped because Lane B was busy leaves that count wrong. A chat build could then be shown as a preview. |
+| 2 | `main.py`: `_finish_calculate` | Silent previews no longer create a download token or delete the last build | Today, build → change extrusion length → export fails with a 404. This affects the current site too. |
+| 3 | `main.py`: `handle_calculate` | Apply the safety rules to real builds | The GUI can crash the server with the same values. |
+| 4 | `main.py`: build path | Optional completion callback, called on success, failure and cancellation | `enqueue` only returns true or false, so nothing can tell when a build ends. |
+| 5 | `main.py`: `/convert_igs_to_obj` | Optional `workspace_id`; return `surface_id` | Uploads reach the server's storage only on Calculate today. |
+| 6 | `main.py`: startup | Create the `llm_core` services and register their events | |
+| 7 | `ToolPage.tsx` | Route results by `silent`; send `ui_action`; apply patches; show safety-rule errors | |
+| 8 | `ToolPage.tsx` | Keep the chat panel outside the area frozen during a build | The page is made `inert` while calculating. |
+
+Changes 1–3 also fix existing problems and can be delivered and tested before any LLM work. GUI users will see one difference: unsafe grading combinations show a message instead of being sent to the DLL.
+
+**DLL rules stay as they are:** builds go through Lane A and previews through Lane B. The agent never calls the DLL directly.
+
+### New modules
 
 | Package | Responsibility |
 | :--- | :--- |
-| `llm_core/schemas/` | Central registries + Pydantic models, bounds, invariants, error contracts |
-| `llm_core/state/` | `WorkspaceState`, `SurfaceStore`, `ActionHistory`, undo/redo, SQLite chat store |
-| `llm_core/actions/` | Action Layer bridging validated actions to `main.py` Lane A / Lane B & Socket.IO patches |
-| `llm_core/mcp_server/` | Local-only Python `mcp` SDK server (`stdio` / loopback) |
-| `llm_core/agent/` | Thin OpenAI-compatible client loop (OpenRouter + Ollama/vLLM/LM Studio) & retry handler |
+| `llm_core/schemas/` | Pydantic models, tile and mode registries, safety rules, errors |
+| `llm_core/state/` | `WorkspaceState`, `SurfaceStore`, history, undo, SQLite |
+| `llm_core/actions/` | Action Layer |
+| `llm_core/engine/` | Engine Gateway interface, real adapter and fake for tests |
+| `llm_core/mcp_server/` | Tools and resources, thin wrappers over actions |
+| `llm_core/agent/` | Model client, agent loop, limits |
+
+`llm_core` never imports `main.py`. `main.py` creates the services and passes in the queue and socket functions, which also makes `llm_core` testable without the DLL.
+
+### Adding features later
+
+| Feature | Edit by hand | Follows automatically |
+| :--- | :--- | :--- |
+| New parameter | DLL wrapper, `main.py`, React control, one Pydantic field | Tool schema, validation, undo, patches, prompt |
+| New tile type or mode | DLL, `main.py` maps, `TILE_DEFS` or `CALC_MODE_DEFS`, registry entry, safety rule if needed | Tool schema, capabilities, prompt |
+| New tool | One input model and one handler | Discovery by the agent |
+
+A test must compare the Python registry with the frontend definitions so ranges cannot drift apart.
 
 ---
 
-## 8. Milestones & Open Decisions
+## 8. Security, Privacy and Limits
 
-| Milestone | Deliverable |
-| :-: | :--- |
-| **1 (Done)** | Architecture & MCP/LLM interface (this document, no code) |
-| **2** | Implement `llm_core/` (Pydantic + State + Action Layer + Local MCP Server + Thin Agent) + unit tests |
-| **3** | Connect to real `MSDLL64.dll` and verify **12+ end-to-end prompt scenarios** (Extrusion, Revolution, Ruling, all 3 tiles, grading, viewer settings, invalid radius rejection, GUI→Chat sync, undo, export, Hebrew prompt) across cloud (OpenRouter) & local (Ollama) models |
-| **4–6** | Wire minimal state-snapshot/patch hook in React, get Chat UI approved by Gershon & Boaz, build with mock then live backend |
-| **7** | Joint end-to-end testing with Gershon & Boaz |
+The site is public and has no login, so anyone can use the chat and spend the API budget.
 
-### Open Decisions for Supervisor Sign-Off
-1. **Default Local Model:** Which Ollama/vLLM model runs on Technion hardware (e.g., `qwen2.5:14b` or `llama3.1:8b`) alongside OpenRouter cloud models?
-2. **Auto-Calculate Behavior:** Auto-run `calculate_lattice` on creation prompts (*"build a lattice..."*), or confirm first before heavy `cross_diagonal` runs?
+| Risk | Measure |
+| :--- | :--- |
+| Cost | Credit limit on the OpenRouter key itself, plus a daily limit in the app that turns off cloud chat |
+| Abuse | Per-IP and per-workspace rate limits |
+| Runaway agent | Per-turn limits on tool calls, builds and time |
+| Queue flooding | A workspace can have one LLM build queued or running at a time |
+| Key leak | Set `LLM_API_KEY` in the server environment. **Never in `.env`: that file is committed to git.** |
+| Prompt injection | File names and chat text are treated as data. Tools offer no shell, file path, URL or other-workspace access. |
+| Log exposure | `lattice.log` and `calc_log` are sent to every connected browser and shown at `/viewlog`. Chat text, prompts and workspace IDs must never be written there. Log only action type, duration and error code. |
+| Privacy | The chat panel states when a cloud model is used. Chat text, parameters and file names are sent to it; geometry is not. |
+
+**Starting limits** (configurable, to be tuned in Milestone 3):
+
+| Limit | Value |
+| :--- | :--- |
+| Message length | 2,000 characters |
+| Tool calls per turn | 8 |
+| Builds per turn | 1 |
+| Model response timeout | 60 s |
+| Messages per workspace | 10 per minute |
+| Messages per IP | 30 per minute |
+| Agent turns at once, whole site | 4 |
+
+**Ollama context size:** its OpenAI-style endpoint reportedly [ignores a context size sent with the request](https://github.com/ollama/ollama/issues/16814) and can cut long prompts without an error, which may remove the tool definitions. Set `OLLAMA_CONTEXT_LENGTH` on the server (start with 16384) and confirm the loaded value with `/api/ps`.
+
+---
+
+## 9. The DLL Used in Development
+
+Development uses the DLL in this repository, which is reported not to be the production one. **Geometry results are provisional until repeated on the production DLL on a licensed machine.**
+
+| Finding on the repo DLL | Effect on this project |
+| :--- | :--- |
+| The same input gives different meshes on different runs | Tests must not compare exact face counts or files. The likely cause is the machine check in `Interface.c`, which degrades output on unlicensed machines. |
+| "Failed to create desired lattice" is recorded but not returned | The app can report success for a bad build. This needs a DLL fix. |
+| Some allowed values crash the process | Covered by the rules in section 4.2; other combinations may exist. |
+
+**Needed from Gershon or the site team:**
+
+1. The production DLL's SHA-256 and matching `Interface.h`. The repo copy starts with `4e38c9b67f2b`. The server runbook says production uses the repo's DLL, so this should be confirmed.
+2. A build licensed for a development machine, or access to a licensed one.
+3. DLL fixes: return the lattice error, and reject unsafe size and grading combinations.
+
+The DLL stays replaceable: it is called only through `dll_instance.py`.
+
+---
+
+## 10. Decisions Needed
+
+| # | Question | Proposal |
+| :-: | :--- | :--- |
+| 1 | Which DLL is in production, and can we get a licensed setup? | Needed before Milestone 3 |
+| 2 | GUI changes are recorded through the Action Layer, while GUI previews and builds keep their existing events. Does this meet the core requirement? | Yes: same state, rules and history, with low risk to the live site |
+| 3 | May we block unsafe combinations for GUI users too? | Yes, they can crash the site for everyone |
+| 4 | Should the chat build automatically? | Build only when the user asks to build, create or calculate. Otherwise update the settings and offer to build. |
+| 5 | May chat text go to a cloud model, and what is the monthly budget? | Cloud for development; supervisors decide for production |
+| 6 | Which local model, and on what hardware? | Choose by pass rate on the section 11 scenarios, not in advance |
+| 7 | Should the DLL run in its own process, so a crash cannot stop the site? | Recommended, as separate work after Milestone 3 |
+
+---
+
+## 11. Milestones and Testing
+
+Numbering follows the brief.
+
+| # | Deliverable | Done when |
+| :-: | :--- | :--- |
+| **1** | This document | Section 10 is answered |
+| **2** | Changes 1–6, then `llm_core` with a fake engine and fake model | Unit tests pass for every module and the existing test suite stays green |
+| **3** | Real DLL and real models | The scenarios below have been run on one cloud and one local model, with results recorded |
+| **4** | Study of the site's server and client sides | Started during Milestone 2, as changes 1–6 depend on it |
+| **5** | Chat UI design | Approved by Gershon and Boaz |
+| **6** | Chat UI and changes 7–8, first with a mock, then the live backend | Frontend and end-to-end tests pass |
+| **7** | Joint testing with Gershon and Boaz | Sign-off |
+
+### Milestone 3 scenarios
+
+In Milestone 3, GUI steps are simulated by sending `ui_action` events.
+
+| # | Scenario | Expected |
+| :-: | :--- | :--- |
+| 1 | "Extrude DiskSimpleSrf by 15, cross tile 4×4×6, blue, and build" | Correct state, build `done` |
+| 2 | "Revolve RevolveSrf with diagonal tiles" | Mode and surface set in one action |
+| 3 | "Rule between RuledSrf1 and RuledSrf2" | Two surfaces in the right order |
+| 4 | Cross-diagonal tile, small counts, build | Build `done` |
+| 5 | "Make it thicker towards the end" | Grading raised at the end, within the safety rule |
+| 6 | Cross with inner radius 0.3 and outer 0.2 | Refused, nothing changed, alternative offered |
+| 7 | Default diagonal tile with grading 2.5 | Refused; the server stays up |
+| 8 | GUI sets outer radius to 0.30, then "set inner to half of that" | Inner radius 0.15 |
+| 9 | Uploaded file, then "build it" | Uses the upload |
+| 10 | Three mixed GUI and chat edits, then "undo the last two" | Exact earlier state |
+| 11 | Build, change the length, "export as OBJ" | Export works and is reported out of date |
+| 12 | Colours, shading and camera | Only viewer fields change |
+| 13 | Scenario 1 in Hebrew | Same state, Hebrew reply |
+| 14 | "What did I change?" after GUI edits | Matches the history |
+| 15 | User edits a field while the agent is changing it | User's value is kept |
+| 16 | Queue full, model offline, KnotVas1 | Clear message, no partial change |
+
+Run each scenario several times per model, because model output varies. Check the final state and action records, not the wording of the reply.
+
+### Coding standards
+
+As set in the brief: PEP 8 and type hints, functions up to about 30–40 lines with one responsibility, docstrings with purpose, inputs and outputs, no duplicated code, clear error handling, and tests for every module. Work is done on a copy of the site, with a progress summary saved to GitHub every two weeks.
