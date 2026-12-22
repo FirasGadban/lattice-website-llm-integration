@@ -63,3 +63,6 @@ gershon/data/
 **/ssl/
 **/certs/
 **/private/
+
+# Local secrets: the LLM API key
+.env.local
