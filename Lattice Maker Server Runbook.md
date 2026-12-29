@@ -130,7 +130,7 @@ A new Windows server needs four installs, a clone, a build and an nginx block. T
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
-   `gershon\MSDLL64.dll` comes with the repo; no C++ build is needed.
+   Copy the official `MSDLL64.dll` into `gershon\`. It is not in git (see `README.md`); no C++ build is needed.
 4. **Backend settings**: create `.env` in `lattice-website` with:
 
    ```

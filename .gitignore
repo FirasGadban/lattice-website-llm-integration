@@ -26,6 +26,9 @@ Thumbs.db
 .firecrawl/
 .worktrees/
 
+# Official engine DLL: not in git, placed by hand in gershon/ (see README.md)
+MSDLL64.dll
+
 # Native DLL build artifacts (only MSDLL64.dll + manifest are needed at runtime)
 gershon/*.obj
 gershon/*.obj64
@@ -66,3 +69,5 @@ gershon/data/
 
 # Local secrets: the LLM API key
 .env.local
+.claude/
+docs/superpowers/plans/

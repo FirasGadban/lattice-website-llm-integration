@@ -94,7 +94,7 @@ The mapping from the string values used in the frontend (`"cross"`, `"diagonal"`
 
 ## DLL Path
 
-`main.py` loads `gershon/MSDLL64.dll` (resolved relative to `main.py` itself) and copies it to `tmp/dll_background_instance/` for the background lane at startup.
+`main.py` loads `gershon/MSDLL64.dll` (resolved relative to `main.py` itself) and copies it to `tmp/dll_background_instance/` for the background lane at startup. The DLL is the official build and is gitignored, not committed: it must be placed in `gershon/` by hand (see `README.md`).
 
 ## Log Viewer
 

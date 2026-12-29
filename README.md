@@ -35,7 +35,21 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 3. Run the backend
+### 3. Add the engine DLL
+
+The C++ engine, `MSDLL64.dll`, is **not in git**. Get the official 64-bit Windows build from the project maintainers and put it here:
+
+```
+gershon/MSDLL64.dll
+```
+
+Keep the file name as is, and leave `gershon/MSDLL64.dll.manifest` (which is in git) next to it. Without the DLL the backend stops at startup with `Failed to load DLL at ...`.
+
+To update the DLL, stop the backend, replace that file, and start the backend again. The copy in `tmp/` is refreshed automatically.
+
+> **Warning:** Keep a backup of the DLL outside `gershon/`. Older commits and branches still track this file, so pulling the commit that removed it, or switching between those branches and newer ones, can delete or replace your copy. If that happens, put the official DLL back.
+
+### 4. Run the backend
 
 ```bash
 python main.py
@@ -43,7 +57,7 @@ python main.py
 
 The server starts at **http://localhost:5003**.
 
-> **Note:** Run from the repo root so the C++ DLL at `gershon/MSDLLD64.dll` resolves correctly.
+> **Note:** Run from the repo root.
 
 ---
 
