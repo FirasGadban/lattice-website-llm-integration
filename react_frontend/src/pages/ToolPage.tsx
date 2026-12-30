@@ -1,21 +1,25 @@
 import * as React from 'react'
 import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
+import { IoOptionsOutline } from 'react-icons/io5'
 import { Banner } from '../components/ui/Banner'
 import { Footer } from '../components/ui/Footer'
 import { LatticeMenu } from '../components/ui/LatticeMenu'
 import { TileMenu, defaultSliderValues } from '../components/ui/TileMenu'
 import { Toolbar } from '../components/ui/Toolbar'
 import { CalculationOverlay } from '../components/ui/CalculationOverlay'
+import { ChatPanel, ChatStart } from '../components/ui/ChatPanel'
 import { ViewerScene } from '../components/ViewerScene'
 import type { MeshLayer, ViewerSceneHandle, CameraSnapshot } from '../components/ViewerScene'
 import { getLatticeSocket } from '../api/socketClient'
+import { createFakeChat, downloadSample } from '../api/fakeChat'
 import { computeDisplayedLayers } from '../lib/displayedLayers'
 import { downloadResults, convertIgsToObj, logCalculation } from '../api/httpClient'
 import { meshTextToGzB64, useObjBlobUrl } from '../lib/obj'
 import { type CalcOverlayPhase, calcLabelForQueueStatus } from '../lib/progressDisplay'
 import { isLogViewerShortcut } from '../lib/logViewerShortcut'
 import { useMediaQuery } from '../lib/useMediaQuery'
+import { isRunning, useChat } from '../lib/chat'
 import defaultTileUrl from '../assets/default_diagonal_tile.obj?url'
 import {
   DEFAULT_X_COUNT, DEFAULT_Y_COUNT, DEFAULT_Z_COUNT,
@@ -64,6 +68,11 @@ function fileToBase64(file: File): Promise<string> {
     reader.readAsDataURL(file)
   })
 }
+
+/* ─── Chat ─── */
+
+const isChatOn = import.meta.env.VITE_CHAT === 'fake'
+const chatBackend = createFakeChat()
 
 /* ─── ToolPage ─── */
 
@@ -655,46 +664,90 @@ export function ToolPage() {
     setErrorMsg(null)
   }, [uploadedFile, uploadedFile2, originalIgsFile, handleClear1, handleClear2])
 
+  /* ── Chat ── */
+  const chat = useChat(chatBackend)
+  const [isManual, setIsManual] = React.useState(false)
+  const [showSettings, setShowSettings] = React.useState(false)
+  const isChatStarted = isManual || chat.turns.length > 0
+  const composerProps = {
+    isRunning: isRunning(chat.turns.at(-1)),
+    surfaces: fileNames,
+    requiredFiles: CALC_MODE_DEFS[calcMode].requiredFilesCount,
+    filesLocked: isCalculating,
+    onSend: chat.send,
+    onStop: chat.stop,
+    onFilesAdd: handleFilesAdd,
+    onFileRemove: handleFileRemove,
+  }
+
+  const latticeMenu = (
+    <LatticeMenu
+      nt1={nt1} nt2={nt2} nt3={nt3}
+      g1={g1} g2={g2}
+      calculationMode={calcMode}
+      onNt1Change={setNt1} onNt2Change={setNt2} onNt3Change={setNt3}
+      onG1Change={setG1} onG2Change={setG2}
+      onCalculationModeChange={handleCalcModeChange}
+      onFilesAdd={handleFilesAdd}
+      onFileRemove={handleFileRemove}
+      fileNames={fileNames}
+      calcMode={calcMode}
+      modelColor={meshColor}
+      setModelColor={setMeshColor}
+      backgroundColor={backgroundColor}
+      setBackgroundColor={setBackgroundColor}
+      shadingMode={shadingMode}
+      setShadingMode={setShadingMode}
+      specularGray={specularGray}
+      setSpecularGray={setSpecularGray}
+      shininess={shininess}
+      setShininess={setShininess}
+      extrudeLength={extrudeLength}
+      onExtrudeLengthChange={setExtrudeLength}
+      tolerance={igsConversionTolerance}
+      onToleranceChange={handleToleranceChange}
+      />
+  )
+  const tileMenu = (
+    <TileMenu
+      tileType={tileType}
+      sliderValues={tileSliderValues}
+      previewObjGzB64={tilePreviewGzB64 ?? undefined}
+      onTileTypeChange={handleTileTypeChange}
+      onSliderChange={handleTileSliderChange}
+      onSliderCommit={handleTileSliderCommit}
+      onValidationChange={handleValidationChange}
+      meshColor={meshColor}
+      backgroundColor={backgroundColor}
+      shadingMode={shadingMode}
+      specularGray={specularGray}
+      shininess={shininess}
+    />
+  )
+
   return (
-    <>
-      <div ref={appContentRef} style={pageStyle}>
+    <div className={!isChatOn ? undefined : isChatStarted ? 'chat-layout is-working' : 'chat-layout'}>
+      {/* Outside the wrapper below, so that the chat stays usable during a build. */}
+      {isChatOn && isChatStarted && <ChatPanel {...composerProps} turns={chat.turns} onDownload={downloadSample} />}
+      <div ref={appContentRef} className={isChatOn ? 'chat-page' : undefined} style={isChatOn ? undefined : pageStyle}>
       <Banner onClick={() => navigate('/')}/>
 
       {/* ── Workspace ── */}
-      <div style={isNarrow ? { ...workspaceStyle, ...narrowWorkspaceStyle } : workspaceStyle}>
+      {isChatOn && !isChatStarted ? (
+        <ChatStart {...composerProps} error={errorMsg} onManual={() => { setIsManual(true); setShowSettings(true) }} />
+      ) : (
+      <div
+        className={isChatOn ? 'chat-work' : undefined}
+        style={isChatOn ? undefined : isNarrow ? { ...workspaceStyle, ...narrowWorkspaceStyle } : workspaceStyle}
+      >
 
         {/* Left: LatticeMenu */}
-        <div style={isNarrow ? { ...leftPanelStyle, ...narrowLeftPanelStyle } : leftPanelStyle}>
-          <LatticeMenu
-            nt1={nt1} nt2={nt2} nt3={nt3}
-            g1={g1} g2={g2}
-            calculationMode={calcMode}
-            onNt1Change={setNt1} onNt2Change={setNt2} onNt3Change={setNt3}
-            onG1Change={setG1} onG2Change={setG2}
-            onCalculationModeChange={handleCalcModeChange}
-            onFilesAdd={handleFilesAdd}
-            onFileRemove={handleFileRemove}
-            fileNames={fileNames}
-            calcMode={calcMode}
-            modelColor={meshColor}
-            setModelColor={setMeshColor}
-            backgroundColor={backgroundColor}
-            setBackgroundColor={setBackgroundColor}
-            shadingMode={shadingMode}
-            setShadingMode={setShadingMode}
-            specularGray={specularGray}
-            setSpecularGray={setSpecularGray}
-            shininess={shininess}
-            setShininess={setShininess}
-            extrudeLength={extrudeLength}
-            onExtrudeLengthChange={setExtrudeLength}
-            tolerance={igsConversionTolerance}
-            onToleranceChange={handleToleranceChange}
-            />
-        </div>
+        {!isChatOn && (
+          <div style={isNarrow ? { ...leftPanelStyle, ...narrowLeftPanelStyle } : leftPanelStyle}>{latticeMenu}</div>
+        )}
 
         {/* Centre: Toolbar + ViewerScene */}
-        <div style={isNarrow ? { ...centerStyle, ...narrowCenterStyle } : centerStyle}>
+        <div style={isNarrow && !isChatOn ? { ...centerStyle, ...narrowCenterStyle } : centerStyle}>
           <div style={isNarrow ? { ...toolbarRowStyle, flexWrap: 'wrap' } : toolbarRowStyle}>
             <Toolbar
               onCalculate={handleCalculate}
@@ -705,6 +758,17 @@ export function ToolPage() {
               onExportObj={handleExportObj}
               onExportIgs={handleExportIgs}
             />
+            {isChatOn && (
+              <button
+                type="button"
+                className="chat-settings-toggle"
+                aria-expanded={showSettings}
+                aria-controls="lattice-settings"
+                onClick={() => setShowSettings(isOpen => !isOpen)}
+              >
+                <IoOptionsOutline size={18} aria-hidden="true" />Settings
+              </button>
+            )}
           </div>
 
           {/* Error message */}
@@ -736,7 +800,7 @@ export function ToolPage() {
             </div>
           )}
 
-          <div style={isNarrow ? { ...viewerStyle, ...narrowViewerStyle } : viewerStyle}>
+          <div style={isNarrow ? { ...viewerStyle, ...narrowViewerStyle, ...(isChatOn && narrowChatViewerStyle) } : viewerStyle}>
             <ViewerScene
               ref={viewerSceneRef}
               layers={displayedLayers}
@@ -757,24 +821,15 @@ export function ToolPage() {
           </div>
         </div>
 
-        {/* Right: TileMenu (always visible) */}
-        <div style={isNarrow ? { ...rightPanelStyle, ...narrowRightPanelStyle } : rightPanelStyle}>
-          <TileMenu
-            tileType={tileType}
-            sliderValues={tileSliderValues}
-            previewObjGzB64={tilePreviewGzB64 ?? undefined}
-            onTileTypeChange={handleTileTypeChange}
-            onSliderChange={handleTileSliderChange}
-            onSliderCommit={handleTileSliderCommit}
-            onValidationChange={handleValidationChange}
-            meshColor={meshColor}
-            backgroundColor={backgroundColor}
-            shadingMode={shadingMode}
-            specularGray={specularGray}
-            shininess={shininess}
-          />
-        </div>
+        {/* Right: TileMenu, or with the chat on, both menus behind the Settings button.
+            Hidden instead of unmounted, because TileMenu reports the validation errors. */}
+        {isChatOn ? (
+          <div id="lattice-settings" className="chat-settings" hidden={!showSettings}>{latticeMenu}{tileMenu}</div>
+        ) : (
+          <div style={isNarrow ? { ...rightPanelStyle, ...narrowRightPanelStyle } : rightPanelStyle}>{tileMenu}</div>
+        )}
       </div>
+      )}
 
       <Footer />
       </div>
@@ -782,8 +837,9 @@ export function ToolPage() {
         isOpen={isCalculating}
         phase={overlayPhase}
         waitingText={queueWaitingLabel}
+        workAreaOnly={isChatOn}
       />
-    </>
+    </div>
   )
 }
 
@@ -885,6 +941,9 @@ const narrowViewerStyle: React.CSSProperties = {
   height: '60vh',
   minHeight: 300,
 }
+
+// Leaves room for the conversation below the shape.
+const narrowChatViewerStyle: React.CSSProperties = { height: '42vh', minHeight: 260 }
 
 const narrowRightPanelStyle: React.CSSProperties = {
   order: 1,
