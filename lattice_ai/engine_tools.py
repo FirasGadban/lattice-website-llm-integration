@@ -89,6 +89,7 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
 
         The lattice is built only if the status is "done". "rejected" means that the settings cannot be built.
         "running" means that the build is not finished. Tell the user, and call this again only when they ask about it.
+        If the result is for earlier settings and the latest message asks to build the current ones, call this again.
         """
         nonlocal pending
         if pending is None:

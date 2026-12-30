@@ -153,9 +153,6 @@ def test_assert_distinct_dll_instances_passes_for_two_real_loads():
         dest_dir=os.path.join(REPO_ROOT, "tmp", "test_dll_background_instance"),
     )
     b = DllInstance(b_path, emit=_no_emit)
-    # b is loaded from its own distinct file path, so (per DllInstance's own
-    # module docstring) it has independent global state in the DLL — no
-    # need to keep it alive the way same-path instances must be.
 
     assert_distinct_dll_instances(a, b)  # must not raise
 
