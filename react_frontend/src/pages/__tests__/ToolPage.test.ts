@@ -12,7 +12,6 @@ const server = vi.hoisted(() => ({
   patch: (() => {}) as (payload: { changes: object }) => void,
   surface: (() => {}) as (payload: object) => void,
   result: (() => {}) as (payload: object) => void,
-  chat: { workspaceId: undefined as string | undefined, sendUiAction: vi.fn() },
   calculate: vi.fn(),
   calculateTile: vi.fn(),
   convert: vi.fn(),
@@ -21,7 +20,7 @@ const server = vi.hoisted(() => ({
 
 vi.mock('../../api/fakeChat', () => ({
   downloadSample: vi.fn(),
-  createFakeChat: () => Object.assign(server.chat, {
+  createFakeChat: () => ({
     onChatEvent: () => () => {},
     onExportReady: () => () => {},
     onWorkspacePatch: (handler: typeof server.patch) => { server.patch = handler; return () => {} },
@@ -49,8 +48,8 @@ let page: HTMLElement
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  server.chat.workspaceId = undefined
-  server.convert.mockResolvedValue({ objB64: btoa('v 0 0 0') })
+  server.convert.mockResolvedValue(btoa('v 0 0 0'))
+  vi.stubEnv('VITE_CHAT', 'off')  // not the developer's own .env.local
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
@@ -68,6 +67,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   page.remove()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 const patch = (...patches: WorkspaceChanges[]) => act(async () => patches.forEach(changes => server.patch({ changes })))
@@ -83,13 +83,12 @@ const slider = (label: string) => Number((within(page).getByLabelText(`${label} 
 const tiles = (axis: string) => (within(page).getByLabelText(`${axis} tiles`) as HTMLInputElement).value
 const canExport = () => !(within(page).getByRole('button', { name: 'Export Lattice' }) as HTMLButtonElement).disabled
 
-it('moves only the controls that the patch names, and reports nothing back', async () => {
+it('moves only the controls that the patch names', async () => {
   await patch({ nt1: 3, g2: 1.5, camera_mode: 'orthographic' })
   expect([tiles('X'), tiles('Y'), tiles('Z')]).toEqual(['3', '1', '10'])
   expect([slider('Grading Start'), slider('Grading End')]).toEqual([1, 1.5])
   expect(server.viewer.cameraMode).toBe('orthographic')
   expect(server.calculateTile).not.toHaveBeenCalled()
-  expect(server.chat.sendUiAction).not.toHaveBeenCalled()
 })
 
 it('shows a new tile and asks once for its preview, with the final sizes', async () => {
@@ -110,7 +109,6 @@ it('loads the surface of a new mode and asks for its shape preview', async () =>
   expect(within(page).queryByText('RevolveSrf.obj')).not.toBeNull()
   expect(server.calculate).toHaveBeenCalledOnce()
   expect(server.calculate.mock.calls[0][0]).toMatchObject({ silent: true, args: { calcMode: 'revolution' } })
-  expect(server.chat.sendUiAction).not.toHaveBeenCalled()
 })
 
 it('never pairs a new ruling surface with an old one', async () => {
@@ -125,56 +123,24 @@ it('never pairs a new ruling surface with an old one', async () => {
 })
 
 it('ignores a surface that finishes loading after it was replaced', async () => {
-  let finish: (converted: object) => void
+  let finish: (converted: string) => void
   server.convert.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   await load(surface('Slow'))
   await patch({ surfaces: ['Fast'] })
   await load(surface('Fast'))
-  await act(async () => finish!({ objB64: btoa('v 0 0 0') }))
+  await act(async () => finish!(btoa('v 0 0 0')))
   expect(within(page).queryByText('Slow.obj')).toBeNull()
   expect(within(page).queryByText('Fast.obj')).not.toBeNull()
 })
 
-it('uses `silent` to tell a preview from a build', async () => {
-  await load(surface('A'))  // one preview is now pending
-  await result({ silent: false })
-  expect(canExport()).toBe(true)
-  expect(server.viewer.cameraResetKey).toMatch(/^calc-/)
-})
-
-it('ignores the preview of a surface that was replaced', async () => {
-  const shape = { silent: true, obj_gz_b64: meshTextToGzB64('v 0 0 0') }
+it('keeps a late preview of a replaced surface from passing as a build', async () => {
+  const shape = { obj_gz_b64: meshTextToGzB64('v 0 0 0') }
   await load(surface('A'))
   await patch({ surfaces: ['B'] })
   await result(shape)
+  expect(canExport()).toBe(false)
   await load(surface('B'))
-  expect(server.viewer.layers).toEqual([])
   await result(shape)
   expect(server.viewer.layers).toHaveLength(2)
   expect(canExport()).toBe(false)
-})
-
-it('falls back to counting its previews when `silent` is missing', async () => {
-  await load(surface('A'))
-  await result({})
-  expect(canExport()).toBe(false)
-  await result({})
-  expect(canExport()).toBe(true)
-})
-
-it('reports an upload that the server gave an ID', async () => {
-  const upload = () => act(async () => {
-    const input = page.querySelector<HTMLInputElement>('input[type="file"]')!
-    Object.defineProperty(input, 'files', { value: [new File(['igs'], 'mine.igs')], configurable: true })
-    input.dispatchEvent(new Event('change', { bubbles: true }))
-    await new Promise(resolve => setTimeout(resolve, 20))
-  })
-  await upload()
-  expect(server.chat.sendUiAction).not.toHaveBeenCalled()
-
-  server.chat.workspaceId = 'w1'
-  server.convert.mockResolvedValue({ objB64: btoa('v 0 0 0'), surfaceId: 's1' })
-  await upload()
-  expect(server.convert).toHaveBeenLastCalledWith(expect.any(File), 0.5, 'w1')
-  expect(server.chat.sendUiAction.mock.calls).toEqual([[{ type: 'set_surfaces', changes: { calc_mode: 'extrusion', surfaces: ['s1'] } }]])
 })

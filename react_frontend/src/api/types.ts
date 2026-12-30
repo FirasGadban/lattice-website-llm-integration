@@ -77,8 +77,6 @@ export interface ModelOBJResult {
   args_echo?: CalculateArgs;
   /** Paths (server-side) to the original surface file(s) this calculation used. */
   saved_input_paths?: string[];
-  /** Echoes the request's `silent`. Missing until the server sends it (#16). */
-  silent?: boolean;
 }
 
 export type ResultPayload = TileOBJResult | ModelOBJResult;
@@ -179,12 +177,6 @@ export interface SurfaceLoadedPayload {
   /** File name, ending in .igs. */
   name: string;
   igs_b64: string;
-}
-
-/** A change that the user made on the page, never one that came from the server. */
-export interface UiActionPayload {
-  type: 'set_surfaces';
-  changes: WorkspaceChanges;
 }
 
 // ─── log events (server → client) ────────────────────────────────────────────

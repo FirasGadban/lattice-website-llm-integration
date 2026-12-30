@@ -82,7 +82,6 @@ export function createFakeChat(stepMs = 120): ChatBackend {
       onFile.add(handler)
       return () => onFile.delete(handler)
     },
-    sendUiAction() {},
     onWorkspacePatch(handler) {
       onPatch.add(handler)
       return () => onPatch.delete(handler)

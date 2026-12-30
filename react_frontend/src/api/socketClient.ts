@@ -15,7 +15,6 @@ import type {
   ExportReadyPayload,
   WorkspacePatchPayload,
   SurfaceLoadedPayload,
-  UiActionPayload,
 } from './types';
 
 // ─── Raw server-emitted shapes (before normalisation) ────────────────────────
@@ -28,7 +27,6 @@ interface RawResult {
   args_echo?: ModelOBJResult['args_echo'];
   download_token?: string;
   saved_input_paths?: ModelOBJResult['saved_input_paths'];
-  silent?: boolean;
 }
 
 interface RawError {
@@ -48,8 +46,6 @@ type DisconnectHandler = (reason: string) => void;
 
 export class LatticeSocketClient {
   private socket: Socket;
-  /** Empty until the server opens a workspace for this tab (#15). */
-  workspaceId?: string;
 
   // '||' (not '??') deliberately: VITE_BACKEND_URL is left blank in .env for
   // local dev, and '??' doesn't treat an empty string as missing.
@@ -94,10 +90,6 @@ export class LatticeSocketClient {
 
   cancelChat(conversationId: string): void {
     this.socket.emit('chat_cancel', { conversation_id: conversationId });
-  }
-
-  sendUiAction(payload: UiActionPayload): void {
-    this.socket.emit('ui_action', payload);
   }
 
   // ── Server → Client ───────────────────────────────────────────────────────
@@ -189,7 +181,6 @@ export class LatticeSocketClient {
           timings: raw.timings!,
           args_echo: raw.args_echo,
           saved_input_paths: raw.saved_input_paths,
-          silent: raw.silent,
         }
       : {
           kind: 'tile_obj',
@@ -205,7 +196,7 @@ export class LatticeSocketClient {
 /** The part of the client that the chat uses, so a fake can stand in for it. */
 export type ChatBackend = Pick<LatticeSocketClient,
   | 'sendChatMessage' | 'cancelChat' | 'onChatEvent' | 'onExportReady'
-  | 'workspaceId' | 'sendUiAction' | 'onWorkspacePatch' | 'onSurfaceLoaded'>;
+  | 'onWorkspacePatch' | 'onSurfaceLoaded'>;
 
 // ─── Singleton ────────────────────────────────────────────────────────────────
 

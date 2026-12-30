@@ -18,7 +18,7 @@ vi.mock('socket.io-client', () => ({
 }))
 
 import { LatticeSocketClient } from '../socketClient'
-import type { CalculatePayload, CalculateTilePayload, UiActionPayload } from '../types'
+import type { CalculatePayload, CalculateTilePayload } from '../types'
 import { EXTRUSION } from '../../lib/parameters'
 
 /* ─── Helpers ─── */
@@ -251,19 +251,6 @@ describe('LatticeSocketClient', () => {
     expect(mockEmit).toHaveBeenCalledWith('chat_message', { message_id: 'm1', text: 'hello' })
     client.cancelChat('c1')
     expect(mockEmit).toHaveBeenCalledWith('chat_cancel', { conversation_id: 'c1' })
-  })
-
-  it('reports a change that the user made', () => {
-    const action: UiActionPayload = { type: 'set_surfaces', changes: { surfaces: ['s1'] } }
-    client.sendUiAction(action)
-    expect(mockEmit).toHaveBeenCalledWith('ui_action', action)
-  })
-
-  it('passes on whether a model result was silent', () => {
-    const handler = vi.fn()
-    client.onResult(handler)
-    getHandler('result')({ kind: 'model_obj', silent: true })
-    expect(handler.mock.calls[0][0].silent).toBe(true)
   })
 
   it.each([
