@@ -319,6 +319,15 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 
 `done` and `error` end the message. The browser ignores later events for it, except `export_ready`, which it adds to the latest message.
 
+`workspace_state_patch` and `surface_loaded`, as the browser code expects them:
+
+- `changes` maps each changed setting to its new value, as `Workspace.change()` returns it. The browser ignores the other fields of the patch for now.
+- A patch with `surfaces` clears every loaded surface. Afterwards, the server sends one `surface_loaded` for each surface in the list, including those that stay. This also applies to undo, redo and reset.
+- `slot` is 0 or 1. `name` is the file name, ending in `.igs`.
+- The server sends no patch for `set_fields` and `set_surfaces`, because the browser already has those values.
+
+After an upload that got a `surface_id`, the browser sends `ui_action` with `{type: "set_surfaces", changes: {calc_mode, surfaces}}`.
+
 `ui_action` types are `set_fields`, `set_surfaces`, `clear_surfaces`, `reset`, `undo` and `redo`. A repeated `message_id` is ignored, so a reconnect cannot run the same request twice.
 
 ### 5.4 Agent loop

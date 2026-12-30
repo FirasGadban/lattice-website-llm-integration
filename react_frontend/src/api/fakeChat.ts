@@ -1,8 +1,9 @@
 import type { ChatBackend } from './socketClient'
-import type { ChatEvent, ChatEventBody, ExportReadyPayload } from './types'
+import type { ChatEvent, ChatEventBody, ExportReadyPayload, SurfaceLoadedPayload, WorkspacePatchPayload } from './types'
+import sampleIgs from '../assets/DiskSimpleSrf.igs?raw'
 import sampleObjUrl from '../assets/default_cross_tile.obj?url'
 
-type Step = ChatEventBody | { type: 'file'; file: ExportReadyPayload }
+type Step = ChatEventBody | { type: 'file'; file: ExportReadyPayload } | { type: 'surface'; surface: SurfaceLoadedPayload }
 
 const reply = (text: string): Step[] => [
   ...text.split(/(?<= )/).map((word): Step => ({ type: 'delta', text: word })),
@@ -21,6 +22,15 @@ const SCRIPTS: [RegExp, Step[]][] = [
     { type: 'file', file: { download_token: 'sample', file_type: 'obj', is_current: true } },
     ...reply('Your OBJ file is ready.'),
   ]],
+  [/surface|disk/i, [
+    { type: 'action', action_id: 'surface', changes: [
+      { field: 'calc_mode', from: 'revolution', to: 'extrusion' },
+      { field: 'surfaces', from: [], to: ['DiskSimpleSrf'] },
+    ] },
+    { type: 'surface', surface: { slot: 0, surface_id: 'DiskSimpleSrf', name: 'DiskSimpleSrf.igs', igs_b64: btoa(sampleIgs) } },
+    { type: 'action', action_id: 'surface-tile', changes: [{ field: 'tile_type', from: 'diagonal', to: 'cross' }] },
+    ...reply('I loaded the disk, with cross tiles.'),
+  ]],
   [/./s, [
     { type: 'action', action_id: 'tile', changes: [
       { field: 'tile_type', from: 'diagonal', to: 'cross' },
@@ -36,6 +46,8 @@ const SCRIPTS: [RegExp, Step[]][] = [
 export function createFakeChat(stepMs = 120): ChatBackend {
   const onEvent = new Set<(event: ChatEvent) => void>()
   const onFile = new Set<(file: ExportReadyPayload) => void>()
+  const onPatch = new Set<(patch: WorkspacePatchPayload) => void>()
+  const onSurface = new Set<(surface: SurfaceLoadedPayload) => void>()
   let running: { timer: number; finish: () => void } | undefined
 
   return {
@@ -48,7 +60,12 @@ export function createFakeChat(stepMs = 120): ChatBackend {
         const step = steps[next++]
         if (next === steps.length) window.clearInterval(timer)
         if (step.type === 'file') onFile.forEach(handler => handler(step.file))
+        else if (step.type === 'surface') onSurface.forEach(handler => handler(step.surface))
         else emit(step)
+        if (step.type === 'action') {
+          const changes = Object.fromEntries(step.changes.map(({ field, to }) => [field, to]))
+          onPatch.forEach(handler => handler({ changes }))
+        }
       }, stepMs)
       running = { timer, finish: () => emit({ type: 'done', text: '', cancelled: true }) }
     },
@@ -64,6 +81,15 @@ export function createFakeChat(stepMs = 120): ChatBackend {
     onExportReady(handler) {
       onFile.add(handler)
       return () => onFile.delete(handler)
+    },
+    sendUiAction() {},
+    onWorkspacePatch(handler) {
+      onPatch.add(handler)
+      return () => onPatch.delete(handler)
+    },
+    onSurfaceLoaded(handler) {
+      onSurface.add(handler)
+      return () => onSurface.delete(handler)
     },
   }
 }

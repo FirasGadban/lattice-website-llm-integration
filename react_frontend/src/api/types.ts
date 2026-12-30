@@ -1,4 +1,5 @@
 import type { CalcMode, TileType } from "../calculation_params";
+import type { ShadingMode, TileSizeField } from "../lib/parameters";
 
 export interface CalculateArgs {
   tileType: TileType;
@@ -76,6 +77,8 @@ export interface ModelOBJResult {
   args_echo?: CalculateArgs;
   /** Paths (server-side) to the original surface file(s) this calculation used. */
   saved_input_paths?: string[];
+  /** Echoes the request's `silent`. Missing until the server sends it (#16). */
+  silent?: boolean;
 }
 
 export type ResultPayload = TileOBJResult | ModelOBJResult;
@@ -144,6 +147,44 @@ export interface ExportReadyPayload {
   file_type: 'obj' | 'igs';
   /** False when the settings changed after the build. */
   is_current: boolean;
+}
+
+/** New values by their names in the server's Workspace.values(). */
+export type WorkspaceChanges = Partial<Record<TileSizeField, number>> & {
+  calc_mode?: CalcMode;
+  surfaces?: string[];
+  extrude_length?: number;
+  nt1?: number;
+  nt2?: number;
+  nt3?: number;
+  g1?: number;
+  g2?: number;
+  tile_type?: TileType;
+  mesh_color?: string;
+  background_color?: string;
+  shading_mode?: ShadingMode;
+  specular_gray?: number;
+  shininess?: number;
+  camera_mode?: 'perspective' | 'orthographic';
+};
+
+export interface WorkspacePatchPayload {
+  changes: WorkspaceChanges;
+}
+
+/** Follows a patch with `surfaces`, once for each surface. */
+export interface SurfaceLoadedPayload {
+  slot: 0 | 1;
+  surface_id: string;
+  /** File name, ending in .igs. */
+  name: string;
+  igs_b64: string;
+}
+
+/** A change that the user made on the page, never one that came from the server. */
+export interface UiActionPayload {
+  type: 'set_surfaces';
+  changes: WorkspaceChanges;
 }
 
 // ─── log events (server → client) ────────────────────────────────────────────

@@ -18,7 +18,7 @@ vi.mock('socket.io-client', () => ({
 }))
 
 import { LatticeSocketClient } from '../socketClient'
-import type { CalculatePayload, CalculateTilePayload } from '../types'
+import type { CalculatePayload, CalculateTilePayload, UiActionPayload } from '../types'
 import { EXTRUSION } from '../../lib/parameters'
 
 /* ─── Helpers ─── */
@@ -253,9 +253,24 @@ describe('LatticeSocketClient', () => {
     expect(mockEmit).toHaveBeenCalledWith('chat_cancel', { conversation_id: 'c1' })
   })
 
+  it('reports a change that the user made', () => {
+    const action: UiActionPayload = { type: 'set_surfaces', changes: { surfaces: ['s1'] } }
+    client.sendUiAction(action)
+    expect(mockEmit).toHaveBeenCalledWith('ui_action', action)
+  })
+
+  it('passes on whether a model result was silent', () => {
+    const handler = vi.fn()
+    client.onResult(handler)
+    getHandler('result')({ kind: 'model_obj', silent: true })
+    expect(handler.mock.calls[0][0].silent).toBe(true)
+  })
+
   it.each([
     ['chat_event', 'onChatEvent'],
     ['export_ready', 'onExportReady'],
+    ['workspace_state_patch', 'onWorkspacePatch'],
+    ['surface_loaded', 'onSurfaceLoaded'],
   ] as const)('delivers "%s" and unsubscribes', (event, method) => {
     const handler = vi.fn()
     const unsubscribe = client[method](handler)

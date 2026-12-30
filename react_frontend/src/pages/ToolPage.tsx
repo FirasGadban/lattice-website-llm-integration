@@ -33,8 +33,8 @@ import {
   ACCEPTED_FILE_EXT,
   type ShadingMode,
 } from '../lib/parameters'
-import { CALC_MODE_DEFS, TESSELLATION_TOLERANCE, type CalcMode, type TileType } from '../calculation_params'
-import type { CalculateArgs, ValidationError } from '../api/types'
+import { CALC_MODE_DEFS, TESSELLATION_TOLERANCE, TILE_DEFS, type CalcMode, type TileType } from '../calculation_params'
+import type { CalculateArgs, SurfaceLoadedPayload, ValidationError, WorkspaceChanges } from '../api/types'
 
 /* ─── IGS conversion utility ─── */
 
@@ -44,17 +44,18 @@ import type { CalculateArgs, ValidationError } from '../api/types'
  * can resend them at Calculate time — the backend no longer persists
  * uploaded files between requests.
  */
-async function convertIgsFile(file: File, tolerance: number): Promise<{ objFile: File; igsB64: string }> {
-  const [objB64, igsB64, ...rest] = await Promise.all([convertIgsToObj(file, tolerance), fileToBase64(file)])
-  if (import.meta.env.DEV) {
-    console.log("rest:", rest)
-  }
-  const binary = atob(objB64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  const objName = file.name.replace(/\.igs$/i, '.obj')
-  const objFile = new File([bytes], objName, { type: 'application/octet-stream' })
-  return { objFile, igsB64 }
+async function convertIgsFile(file: File, tolerance: number, workspaceId?: string): Promise<{ objFile: File; igsB64: string }> {
+  const [{ objB64, surfaceId }, igsB64] = await Promise.all([convertIgsToObj(file, tolerance, workspaceId), fileToBase64(file)])
+  if (surfaceId) surfaceIds.set(file, surfaceId)
+  return { objFile: base64ToFile(objB64, file.name.replace(/\.igs$/i, '.obj')), igsB64 }
+}
+
+/** The server's ID of each original .igs file. */
+const surfaceIds = new WeakMap<File, string>()
+
+function base64ToFile(base64: string, name: string): File {
+  const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+  return new File([bytes], name, { type: 'application/octet-stream' })
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -130,6 +131,13 @@ export function ToolPage() {
   const [tileType, setTileType]           = React.useState<TileType>(DEFAULT_TILE_TYPE)
   const [tileSliderValues, setTileSliderValues] = React.useState(defaultSliderValues(DEFAULT_TILE_TYPE))
   const [tilePreviewGzB64, setTilePreviewGzB64] = React.useState<string | null>(null)
+  /* The same tile as the state above. A second chat change can arrive before React renders the first. */
+  const tileRef = React.useRef({ type: tileType, values: tileSliderValues })
+  const setTile = React.useCallback((type: TileType, values: number[]) => {
+    tileRef.current = { type, values }
+    setTileType(type)
+    setTileSliderValues(values)
+  }, [])
 
   /* ── Lattice params ── */
   const [nt1, setNt1]               = React.useState(DEFAULT_X_COUNT)
@@ -188,6 +196,21 @@ export function ToolPage() {
   // Keep a reference to the original File objects so tolerance changes can re-convert
   const [originalIgsFile,  setOriginalIgsFile]  = React.useState<File | null>(null)
   const [originalIgsFile2, setOriginalIgsFile2] = React.useState<File | null>(null)
+
+  /* Goes up when the surfaces are cleared or replaced, so that a conversion that
+     finishes later cannot bring an old surface back. */
+  const surfaceLoadRef = React.useRef(0)
+  const setSurface = React.useCallback((slot: 0 | 1, original: File, { objFile, igsB64 }: { objFile: File; igsB64: string }) => {
+    if (slot === 0) {
+      setOriginalIgsFile(original)
+      setUploadedFile(objFile)
+      setUploadedIgsB64(igsB64)
+    } else {
+      setOriginalIgsFile2(original)
+      setUploadedFile2(objFile)
+      setUploadedIgsB64_2(igsB64)
+    }
+  }, [])
 
   /* ── Blob URLs for uploaded surface files (created here, consumed by layer assembly) ── */
   const uploadedBlobUrl = React.useMemo(
@@ -295,7 +318,8 @@ export function ToolPage() {
         }
       } else {
         // model_obj — either a macro shape preview or a real calculation result
-        if (pendingMacroCountRef.current > 0) {
+        if (payload.silent ?? pendingMacroCountRef.current > 0) {
+          if (pendingMacroCountRef.current === 0) return  // a preview that was cancelled meanwhile
           pendingMacroCountRef.current -= 1
           if (payload.obj_gz_b64) {
             setMacroShapeGzB64(payload.obj_gz_b64)
@@ -312,10 +336,8 @@ export function ToolPage() {
               savedInputPaths: payload.saved_input_paths ?? [],
             }
           }
-          if (pendingResetKey.current !== null) {
-            setViewerResetKey(pendingResetKey.current)
-            pendingResetKey.current = null
-          }
+          setViewerResetKey('calc-' + Date.now())
+          pendingResetKey.current = null
         }
       }
     })
@@ -432,8 +454,8 @@ export function ToolPage() {
   
   /* ── Tile param change → update state only (no backend call on drag) ── */
   const handleTileSliderChange = React.useCallback((values: number[]) => {
-    setTileSliderValues(values)
-  }, [])
+    setTile(tileRef.current.type, values)
+  }, [setTile])
   
   /* ── Tessellation tolerance commit → re-convert surfaces + recalc tile, no Effect needed:
      this only ever fires from the Tolerance slider's onValueCommit (LatticeMenu.tsx),
@@ -445,13 +467,13 @@ export function ToolPage() {
   const handleToleranceChange = React.useCallback((v: number) => {
     setErrorMsg(null)
     setIgsConversionTolerance(v)
+    const load = surfaceLoadRef.current
     const conversions: Promise<void>[] = []
     if (originalIgsFile) {
       conversions.push(
         convertIgsFile(originalIgsFile, v)
-          .then(({ objFile, igsB64 }) => {
-            setUploadedFile(objFile)
-            setUploadedIgsB64(igsB64)
+          .then(converted => {
+            if (load === surfaceLoadRef.current) setSurface(0, originalIgsFile, converted)
           })
           .catch(() => {/* ignore re-conversion failures silently */})
       )
@@ -459,17 +481,16 @@ export function ToolPage() {
     if (originalIgsFile2) {
       conversions.push(
         convertIgsFile(originalIgsFile2, v)
-          .then(({ objFile, igsB64 }) => {
-            setUploadedFile2(objFile)
-            setUploadedIgsB64_2(igsB64)
+          .then(converted => {
+            if (load === surfaceLoadRef.current) setSurface(1, originalIgsFile2, converted)
           })
           .catch(() => {})
       )
     }
     Promise.all(conversions).then(() => {
-      socket.calculateTile({ type: tileType, values: tileSliderValues, tolerance: v })
+      socket.calculateTile({ ...tileRef.current, tolerance: v })
     })
-  }, [originalIgsFile, originalIgsFile2, tileType, tileSliderValues, socket, setErrorMsg])
+  }, [originalIgsFile, originalIgsFile2, setSurface, socket, setErrorMsg])
 
   /* ── Tile param commit (mouse-up or badge Enter) → calculateTile, no camera reset ── */
   const handleTileSliderCommit = React.useCallback((values: number[]) => {
@@ -482,16 +503,15 @@ export function ToolPage() {
   const handleTileTypeChange = React.useCallback((type: TileType) => {
     setErrorMsg(null)
     pendingResetKey.current = type
-    setTileType(type)
     const defaults = defaultSliderValues(type)
-    setTileSliderValues(defaults)
+    setTile(type, defaults)
     socket.calculateTile({ type, values: defaults,
       tolerance: igsConversionTolerance })
-  }, [socket, igsConversionTolerance, setErrorMsg])
+  }, [socket, igsConversionTolerance, setTile, setErrorMsg])
 
-  const handleCalcModeChange = React.useCallback((mode: CalcMode) => {
+  const clearSurfaces = React.useCallback(() => {
+    surfaceLoadRef.current += 1
     pendingMacroCountRef.current = 0
-    setErrorMsg(null)
     setUploadedFile(null)
     setUploadedIgsB64(null)
     setOriginalIgsFile(null)
@@ -502,8 +522,13 @@ export function ToolPage() {
     setDownloadToken(null)
     setMacroShapeGzB64(null)
     setDisplayedLayers([])
-    setCalcMode(mode)
   }, [])
+
+  const handleCalcModeChange = React.useCallback((mode: CalcMode) => {
+    setErrorMsg(null)
+    clearSurfaces()
+    setCalcMode(mode)
+  }, [clearSurfaces])
 
   /* ── File upload ── */
   const handleFilesAdd = React.useCallback(async (files: File[]) => {
@@ -535,18 +560,71 @@ export function ToolPage() {
     }
 
     setViewerResetKey('file-' + Date.now())
+    const load = ++surfaceLoadRef.current
     try {
-      const results = await Promise.all(files.map(f => convertIgsFile(f, igsConversionTolerance)))
-      setOriginalIgsFile(files[0])
-      setUploadedFile(results[0].objFile)
-      setUploadedIgsB64(results[0].igsB64)
-      if (required === 2) {
-        setOriginalIgsFile2(files[1])
-        setUploadedFile2(results[1].objFile)
-        setUploadedIgsB64_2(results[1].igsB64)
+      const results = await Promise.all(files.map(f => convertIgsFile(f, igsConversionTolerance, chatBackend.workspaceId)))
+      if (load !== surfaceLoadRef.current) return
+      results.forEach((converted, i) => setSurface(i as 0 | 1, files[i], converted))
+      const ids = files.map(f => surfaceIds.get(f)).filter(id => id !== undefined)
+      if (ids.length === files.length) {
+        chatBackend.sendUiAction({ type: 'set_surfaces', changes: { calc_mode: calcMode, surfaces: ids } })
       }
-    } catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file') }
-  }, [calcMode, igsConversionTolerance])
+    } catch (err) {
+      if (load === surfaceLoadRef.current) setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file')
+    }
+  }, [calcMode, igsConversionTolerance, setSurface])
+
+  /* ── Changes from the chat ──
+     Nothing here may report to the server: it already has these values. */
+  const applyChanges = React.useCallback((changes: WorkspaceChanges) => {
+    const apply = <T,>(value: T | undefined, set: (value: T) => void) => { if (value !== undefined) set(value) }
+    apply(changes.calc_mode, handleCalcModeChange)
+    // Both slots go, also when one surface stays: an old and a new one together can crash the engine.
+    apply(changes.surfaces, clearSurfaces)
+    apply(changes.extrude_length, setExtrudeLength)
+    apply(changes.nt1, setNt1)
+    apply(changes.nt2, setNt2)
+    apply(changes.nt3, setNt3)
+    apply(changes.g1, setG1)
+    apply(changes.g2, setG2)
+    apply(changes.mesh_color, setMeshColor)
+    apply(changes.background_color, setBackgroundColor)
+    apply(changes.shading_mode, setShadingMode)
+    apply(changes.specular_gray, setSpecularGray)
+    apply(changes.shininess, setShininess)
+    apply(changes.camera_mode, handleCameraModeChange)
+
+    const current = tileRef.current
+    const type = changes.tile_type ?? current.type
+    const { sliders } = TILE_DEFS[type]
+    if (!changes.tile_type && !sliders.some(({ field }) => field in changes)) return
+    const values = sliders.map(({ field, defaultValue }, i) =>
+      changes[field] ?? (type === current.type ? current.values[i] : defaultValue))
+    pendingResetKey.current = changes.tile_type ?? null
+    setTile(type, values)
+    socket.calculateTile({ type, values, tolerance: igsConversionTolerance })
+  }, [handleCalcModeChange, clearSurfaces, handleCameraModeChange, setTile, socket, igsConversionTolerance])
+
+  const loadChatSurface = React.useCallback(async ({ slot, surface_id, name, igs_b64 }: SurfaceLoadedPayload) => {
+    const load = surfaceLoadRef.current
+    const file = base64ToFile(igs_b64, name)
+    surfaceIds.set(file, surface_id)
+    try {
+      const converted = await convertIgsFile(file, igsConversionTolerance)
+      if (load !== surfaceLoadRef.current) return
+      setSurface(slot, file, converted)
+      setResultGzB64(null)  // a tile preview that arrived meanwhile would hide the surface
+      setViewerResetKey('file-' + Date.now())
+    } catch (err) {
+      if (load === surfaceLoadRef.current) setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file')
+    }
+  }, [igsConversionTolerance, setSurface])
+
+  React.useEffect(() => {
+    const offPatch = chatBackend.onWorkspacePatch(({ changes }) => applyChanges(changes))
+    const offSurface = chatBackend.onSurfaceLoaded(loadChatSurface)
+    return () => { offPatch(); offSurface() }
+  }, [applyChanges, loadChatSurface])
 
   /* ── Clear handlers ── */
   const handleClear1 = React.useCallback(() => {
@@ -597,7 +675,6 @@ export function ToolPage() {
         return
       }
     }
-    pendingResetKey.current = 'calc-' + Date.now()
     setIsCalculating(true)
     setOverlayPhase('calculating')
     setQueueWaitingLabel('')

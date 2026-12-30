@@ -126,12 +126,12 @@ def test_tile_ranges_and_defaults_match_the_frontend():
     source = (FRONTEND / "calculation_params.ts").read_text(encoding="utf-8")
     source = "\n".join(line for line in source.splitlines() if not line.strip().startswith("//"))
     number = r"([\d.]+)"
-    sliders = re.findall(rf"min: {number}, max: {number}, defaultValue: {number}", source)
+    sliders = re.findall(rf"field: '(\w+)', .*min: {number}, max: {number}, defaultValue: {number}", source)
     ours = [
-        (*limits(tile, name), tile.model_fields[name].default)
+        (name, *limits(tile, name), tile.model_fields[name].default)
         for tile in TILE_MODELS.values() for name in tile.model_fields if name != "tile_type"
     ]
-    assert [tuple(map(float, slider)) for slider in sliders] == ours
+    assert [(name, *map(float, slider)) for name, *slider in sliders] == ours
 
 
 def test_other_ranges_match_the_frontend():
