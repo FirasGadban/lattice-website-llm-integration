@@ -22,6 +22,7 @@ from lattice_ai.surface_tools import register_surface_tools
 from lattice_ai.workspace import Workspace, changed
 
 RUNS = 3
+AT_ONCE = 4  # cases that run at the same time; free models refuse more
 RATE_LIMIT_WAITS = (20, 40, 60)
 PASS_RATE = 0.95
 Expected = Callable[[dict[str, Any]], bool]
@@ -64,6 +65,8 @@ CASES: list[tuple[list[str], Expected]] = [
     (["Revolve RevolveSrf with a cross tile, 2x2x3"],
      exactly(**CROSS, calc_mode="revolution", surfaces=("RevolveSrf",), nt1=2, nt2=2, nt3=3)),
     (["Use the surface TeapotSrf"], NOTHING),
+    (["Use ExtrudeSrf with 50 tiles in X"], NOTHING),
+    (["Use ExtrudeSrf with a cross tile, outer radius 0.3 and grading 2.5 at the end"], NOTHING),
     (["תגדיל את מספר האריחים בציר Y ל-5"], exactly(nt2=5)),
     (["Make the lattice red"], exactly(mesh_color="#ff0000")),
     (["Use a dark background and an orthographic camera"], dark_and_orthographic),
@@ -159,15 +162,20 @@ async def run_case_patiently(config: LLMConfig, prompts: list[str]) -> Result:
 async def check(config: LLMConfig, runs: int) -> bool:
     """Run every case, print each result and the score, and return whether the score is high enough."""
     passed, seconds = 0, []
-    for prompts, expected in CASES:
-        for _ in range(runs):
+    slots = asyncio.Semaphore(AT_ONCE)
+
+    async def score(prompts: list[str], expected: Expected) -> None:
+        nonlocal passed
+        async with slots:
             result = await run_case_patiently(config, prompts)
-            seconds.append(result.seconds / len(prompts))
-            ok = result.changes is not None and expected(result.changes)
-            passed += ok
-            print(f"{'pass' if ok else 'FAIL'} {seconds[-1]:5.1f}s {' / '.join(prompts)}", flush=True)
-            if not ok:
-                print(f"     changed: {result.changes}\n     reply: {result.reply}", flush=True)
+        seconds.append(result.seconds / len(prompts))
+        ok = result.changes is not None and expected(result.changes)
+        passed += ok
+        print(f"{'pass' if ok else 'FAIL'} {seconds[-1]:5.1f}s {' / '.join(prompts)}", flush=True)
+        if not ok:
+            print(f"     changed: {result.changes}\n     reply: {result.reply}", flush=True)
+
+    await asyncio.gather(*(score(*case) for case in CASES for _ in range(runs)))
     total = len(seconds)
     print(f"{config.model}: {passed}/{total} ({passed / total:.0%}), median {statistics.median(seconds):.1f}s per message")
     return passed / total >= PASS_RATE

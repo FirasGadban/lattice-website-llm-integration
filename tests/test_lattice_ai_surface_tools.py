@@ -24,8 +24,9 @@ def call(workspace, name, arguments=None):
     return asyncio.run(run())
 
 
-def select(workspace, calc_mode, *surface_ids):
-    return call(workspace, "select_surfaces", {"calc_mode": calc_mode, "surface_ids": surface_ids})
+def select(workspace, calc_mode, *surface_ids, **settings):
+    arguments = {"calc_mode": calc_mode, "surface_ids": surface_ids} | ({"settings": settings} if settings else {})
+    return call(workspace, "select_surfaces", arguments)
 
 
 def test_list_surfaces_returns_the_modes_of_each_surface_and_no_paths():
@@ -54,6 +55,22 @@ def test_selecting_sets_the_mode_and_the_surfaces_as_one_undo_step(calc_mode, su
     assert workspace.lattice == LatticeState(calc_mode=calc_mode, surfaces=surface_ids, nt1=3)
     workspace.undo("ui")
     assert workspace.lattice == before
+
+
+def test_surfaces_and_other_settings_are_one_undo_step():
+    workspace = Workspace()
+    assert not select(workspace, "revolution", "RevolveSrf", tile_type="cross", nt1=2)[0]
+    assert (workspace.lattice.surfaces, workspace.lattice.tile.tile_type) == (("RevolveSrf",), "cross")
+    assert (workspace.lattice.calc_mode, workspace.lattice.nt1) == ("revolution", 2)
+    workspace.undo("ui")
+    assert workspace == Workspace()
+
+
+@pytest.mark.parametrize("settings", [{"nt1": 50}, {"tile_type": "cross", "outer_radius": 0.3, "g2": 2.5}])
+def test_a_refused_setting_also_leaves_the_surfaces_unchanged(settings):
+    workspace = Workspace()
+    assert select(workspace, "extrusion", "ExtrudeSrf", **settings)[0]
+    assert workspace == Workspace()
 
 
 @pytest.mark.parametrize("calc_mode, surface_ids, reason", [

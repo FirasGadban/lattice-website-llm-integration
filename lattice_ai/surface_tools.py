@@ -7,7 +7,7 @@ from pydantic import Field
 
 from lattice_ai.engine import SURFACES_NEEDED
 from lattice_ai.mcp_server import Outcome
-from lattice_ai.state import CalcMode, safety_problems
+from lattice_ai.state import CalcMode, ChangeRefused, LatticeChange, apply_change, safety_problems
 from lattice_ai.workspace import Workspace
 
 # Measured by building every sample. The others crash the engine or give a flat lattice in that mode.
@@ -31,13 +31,16 @@ SAME_PLANE = [
     {"RevolveSrf", "SimpleRevolve"},
 ]
 
-SELECT_DESCRIPTION = f"""Set the mode and its surfaces in one step. If any part is not allowed, nothing changes.
+SELECT_DESCRIPTION = f"""Set the mode, its surfaces and any other lattice settings in one step. If any part is not allowed, nothing changes.
 
 IDs for extrusion: {', '.join(EXTRUSION)}.
 IDs for revolution: {', '.join(REVOLUTION)}.
 Ruling takes two different IDs from either list that are not in the same plane."""
 
 SurfaceIds = Annotated[list[str], Field(description="One ID for extrusion or revolution, two for ruling.")]
+OtherSettings = Annotated[
+    LatticeChange, Field(default_factory=LatticeChange, description="Other lattice settings the user asked for.")
+]
 
 
 def register_surface_tools(server: MCPServer, workspace: Workspace) -> None:
@@ -49,11 +52,15 @@ def register_surface_tools(server: MCPServer, workspace: Workspace) -> None:
         return {surface: [mode for mode in MODES if surface in MODES[mode]] for surface in MODES["ruling"]}
 
     @server.tool(description=SELECT_DESCRIPTION)
-    async def select_surfaces(calc_mode: CalcMode, surface_ids: SurfaceIds) -> Outcome:
-        if problem := _problem(calc_mode, surface_ids):
-            workspace.refuse("llm", "select_surfaces", problem)
-            raise ToolError(f"Nothing was changed. {problem}")
-        lattice = workspace.lattice.model_copy(update={"calc_mode": calc_mode, "surfaces": tuple(surface_ids)})
+    async def select_surfaces(calc_mode: CalcMode, surface_ids: SurfaceIds, settings: OtherSettings) -> Outcome:
+        try:
+            if problem := _problem(calc_mode, surface_ids):
+                raise ChangeRefused(problem)
+            lattice = apply_change(workspace.lattice, settings)
+        except ChangeRefused as error:
+            workspace.refuse("llm", "select_surfaces", str(error))
+            raise ToolError(f"Nothing was changed. {error}") from error
+        lattice = lattice.model_copy(update={"calc_mode": calc_mode, "surfaces": tuple(surface_ids)})
         changes = workspace.change("llm", "select_surfaces", lattice=lattice)
         return Outcome(changed=changes, build_blockers=safety_problems(lattice))
 
