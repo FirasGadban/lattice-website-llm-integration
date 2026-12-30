@@ -101,6 +101,9 @@ FINENESS_MAX = 200
 # are processed. Change this one number to raise or lower it; see
 # CalcQueueManager in calc_queue.py for how it's enforced.
 MAX_QUEUE_WAITING = 10
+# How long a tile or macro-shape preview waits while another preview holds the engine.
+# One chat turn can need both at once, and a dropped one leaves the old picture on the page.
+PREVIEW_WAIT_S = 2.0
 
 # ──────────────────────────────────────────────────────────────────────────────
 # CLI args — parsed early so CORS can use --frontend-port
@@ -867,10 +870,9 @@ def handle_calculate(data):
     }
     logger.debug(f"[CALC] Enqueueing request ({calc_mode} mode, tile={tile_type}), parameters: {payload}", extra=_log_extra(sid))
     if silent:
-        if not dll_background_lane.try_acquire():
-            # Background lane busy — drop this preview. A newer trigger
-            # (or the next debounce tick) supersedes it; never queues,
-            # never surfaces any UI, never touches dll_main.
+        if not dll_background_lane.acquire_blocking(timeout=PREVIEW_WAIT_S):
+            # Still busy — drop this preview. Never surfaces any UI,
+            # never touches dll_main.
             return
         try:
             threading.Thread(
@@ -1097,7 +1099,7 @@ def _run_calculate_job(job: Job) -> None:
 
 def _run_silent_calculate(sid: str, payload: dict) -> None:
     """Lane B: a silent macro-shape preview. Caller must already hold
-    dll_background_lane (a successful try_acquire()) before calling this;
+    dll_background_lane (a successful acquire) before calling this;
     releases it here, right after the DLL phase, before the (potentially
     slow) finish phase."""
     try:
@@ -1122,11 +1124,9 @@ def handle_calculate_tile(data):
         tolerance = parse_tolerance(data.get('tolerance'))
 
         sid = request.sid
-        if not dll_background_lane.try_acquire():
-            # Background lane busy with someone else's silent/tile/upload
-            # work — skip silently rather than queue or block; the next
-            # scrub tick, or the moment the lane frees up, produces a
-            # fresh preview normally. Never affected by dll_main.
+        if not dll_background_lane.acquire_blocking(timeout=PREVIEW_WAIT_S):
+            # Still busy with someone else's silent/tile/upload work —
+            # skip silently. Never affected by dll_main.
             return
         dll_background.set_current_sid(sid)
         try:

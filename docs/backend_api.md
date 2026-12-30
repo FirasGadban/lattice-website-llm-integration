@@ -127,6 +127,9 @@ Generates a standalone tile preview (no surface input needed).
 
 **Server responds with one `result` emission** containing the tile OBJ.
 
+A tile preview, like a `calculate` with `silent: true`, waits up to 2 seconds while the engine makes another preview.
+If the engine is still busy after that, the server drops the request and sends nothing.
+
 ---
 
 ### Server → Client
