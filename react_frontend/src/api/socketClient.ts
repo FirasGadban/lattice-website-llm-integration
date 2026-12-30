@@ -10,6 +10,9 @@ import type {
   LogLine,
   QueueStatusPayload,
   QueueRejectedPayload,
+  ChatMessagePayload,
+  ChatEvent,
+  ExportReadyPayload,
 } from './types';
 
 // ─── Raw server-emitted shapes (before normalisation) ────────────────────────
@@ -79,6 +82,14 @@ export class LatticeSocketClient {
     this.socket.emit('calculate_tile', payload);
   }
 
+  sendChatMessage(payload: ChatMessagePayload): void {
+    this.socket.emit('chat_message', payload);
+  }
+
+  cancelChat(conversationId: string): void {
+    this.socket.emit('chat_cancel', { conversation_id: conversationId });
+  }
+
   // ── Server → Client ───────────────────────────────────────────────────────
 
   onConnect(handler: ConnectHandler): () => void {
@@ -134,6 +145,16 @@ export class LatticeSocketClient {
     return () => this.socket.off('queue_rejected', handler);
   }
 
+  onChatEvent(handler: (event: ChatEvent) => void): () => void {
+    this.socket.on('chat_event', handler);
+    return () => this.socket.off('chat_event', handler);
+  }
+
+  onExportReady(handler: (payload: ExportReadyPayload) => void): () => void {
+    this.socket.on('export_ready', handler);
+    return () => this.socket.off('export_ready', handler);
+  }
+
   // ── Internal ──────────────────────────────────────────────────────────────
 
   private resultHandlers = new Set<ResultHandler>();
@@ -159,6 +180,9 @@ export class LatticeSocketClient {
     this.resultHandlers.forEach((h) => h(payload));
   }
 }
+
+/** The part of the client that the chat uses, so a fake can stand in for it. */
+export type ChatBackend = Pick<LatticeSocketClient, 'sendChatMessage' | 'cancelChat' | 'onChatEvent' | 'onExportReady'>;
 
 // ─── Singleton ────────────────────────────────────────────────────────────────
 

@@ -246,6 +246,25 @@ describe('LatticeSocketClient', () => {
     expect(mockEmit).toHaveBeenCalledWith('calculate', payload)
   })
 
+  it('sends chat messages and cancels a conversation', () => {
+    client.sendChatMessage({ message_id: 'm1', text: 'hello' })
+    expect(mockEmit).toHaveBeenCalledWith('chat_message', { message_id: 'm1', text: 'hello' })
+    client.cancelChat('c1')
+    expect(mockEmit).toHaveBeenCalledWith('chat_cancel', { conversation_id: 'c1' })
+  })
+
+  it.each([
+    ['chat_event', 'onChatEvent'],
+    ['export_ready', 'onExportReady'],
+  ] as const)('delivers "%s" and unsubscribes', (event, method) => {
+    const handler = vi.fn()
+    const unsubscribe = client[method](handler)
+    getHandler(event)({ sample: true })
+    expect(handler).toHaveBeenCalledWith({ sample: true })
+    unsubscribe()
+    expect(mockOff).toHaveBeenCalledWith(event, handler)
+  })
+
   it('onResult fires exactly once per raw "result" event from the server', () => {
     // Documents the contract pendingMacroCountRef's += 1 (ToolPage.tsx) relies
     // on: the server emits `result` exactly once per calculate call, not

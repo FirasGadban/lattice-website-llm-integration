@@ -113,6 +113,39 @@ export type UpdatePayload =
   | { type: 'progress_end';     progress: 100 }
   | { type: 'progress_sending' };
 
+// ─── chat events (docs/llm_mcp_architecture.md, section 5.3) ─────────────────
+
+export interface ChatMessagePayload {
+  /** Absent in the first message: the server then starts a new conversation. */
+  conversation_id?: string;
+  message_id: string;
+  text: string;
+}
+
+export interface ChatChange {
+  /** A name from the server's Workspace.values(), such as nt1 or inner_radius. */
+  field: string;
+  from: unknown;
+  to: unknown;
+}
+
+export type ChatEventBody =
+  | { type: 'status'; state: 'thinking' | 'building' }
+  | { type: 'action'; action_id: string; changes: ChatChange[] }
+  | { type: 'delta'; text: string }
+  /** `text` is the whole reply, so a server that sends no deltas works too. */
+  | { type: 'done'; text: string; cancelled?: boolean }
+  | { type: 'error'; message: string };
+
+export type ChatEvent = ChatEventBody & { conversation_id: string; message_id: string };
+
+export interface ExportReadyPayload {
+  download_token: string;
+  file_type: 'obj' | 'igs';
+  /** False when the settings changed after the build. */
+  is_current: boolean;
+}
+
 // ─── log events (server → client) ────────────────────────────────────────────
 
 export interface LogLine {
