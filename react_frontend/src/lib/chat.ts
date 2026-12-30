@@ -80,7 +80,7 @@ export function useChat(backend: ChatBackend) {
   const send = (text: string) => {
     if (isRunning(last)) return
     // Not crypto.randomUUID(): it does not exist when the site is opened over plain http.
-    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
     dispatch({ type: 'send', id, text })
     backend.sendChatMessage({ conversation_id: conversationId, message_id: id, text })
   }

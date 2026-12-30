@@ -77,32 +77,28 @@ export interface ChatPanelProps extends ComposerProps {
 }
 
 export function ChatPanel({ turns, onDownload, ...composer }: ChatPanelProps) {
-  const logRef = React.useRef<HTMLDivElement>(null)
-  // Follow new text only while the user is at the bottom, so reading back is not interrupted.
-  const isAtBottom = React.useRef(true)
+  // Follow new text only while its end is in view, so reading back is not interrupted.
+  // The end marker works for both layouts: wide screens scroll the log, narrow ones the page.
+  const endRef = React.useRef<HTMLDivElement>(null)
+  const isEndInView = React.useRef(true)
   const last = turns.at(-1)
 
   React.useEffect(() => {
-    isAtBottom.current = true
-    // On narrow screens the page scrolls, not the log. On wide ones the log is already in view and nothing moves.
-    if (turns.length) logRef.current?.scrollIntoView({ block: 'end' })
-  }, [turns.length])
+    // The margin leaves out the message box, which covers the bottom of a narrow screen.
+    const observer = new IntersectionObserver(([entry]) => { isEndInView.current = entry.isIntersecting }, { rootMargin: '0px 0px -110px 0px' })
+    observer.observe(endRef.current!)
+    return () => observer.disconnect()
+  }, [])
+  React.useEffect(() => { isEndInView.current = true }, [turns.length])
   React.useEffect(() => {
-    const log = logRef.current
-    if (log && isAtBottom.current) log.scrollTop = log.scrollHeight
+    if (last && isEndInView.current) endRef.current?.scrollIntoView({ block: 'end' })
   }, [last])
 
   return (
     // During a build, stay above the overlay: on phones it would cover the message box and its Stop button.
     <section className="chat-panel" aria-label="Chat" style={composer.filesLocked ? { zIndex: 2001 } : undefined}>
       <h2>Chat</h2>
-      <div
-        className="chat-log" ref={logRef} tabIndex={0} role="group" aria-label="Messages"
-        onScroll={e => {
-          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget
-          isAtBottom.current = scrollHeight - scrollTop - clientHeight < 40
-        }}
-      >
+      <div className="chat-log" tabIndex={0} role="group" aria-label="Messages">
         {turns.length === 0 && <p className="chat-muted">Change anything in Settings, or just tell me what you want.</p>}
         {turns.map(turn => <Turn key={turn.id} turn={turn} onDownload={onDownload} />)}
         {last?.status === 'done' && (
@@ -110,6 +106,7 @@ export function ChatPanel({ turns, onDownload, ...composer }: ChatPanelProps) {
             {SUGGESTIONS.map(text => <button key={text} type="button" onClick={() => composer.onSend(text)}>{text}</button>)}
           </div>
         )}
+        <div className="chat-end" ref={endRef} />
       </div>
       {/* Read out once per answer. The visible text grows word by word, which a screen reader would repeat. */}
       <p className="chat-sr-only" role="status">{last && (isRunning(last) ? workingText(last) : last.error ?? last.reply)}</p>
@@ -212,9 +209,9 @@ function Composer({ big = false, placeholder, isRunning, surfaces, requiredFiles
         }}
       />
       <div className="chat-tools">
-        {surfaces.length === 0 && (
+        {surfaces.length < requiredFiles && (
           <button type="button" className="chat-attach" disabled={filesLocked} onClick={() => fileRef.current?.click()}>
-            <IoAdd size={18} aria-hidden="true" />{requiredFiles > 1 ? 'Add two surfaces' : 'Add surface'}
+            <IoAdd size={18} aria-hidden="true" />{requiredFiles === 1 ? 'Add surface' : surfaces.length ? 'Choose both again' : 'Add two surfaces'}
           </button>
         )}
         {surfaces.map((name, i) => (

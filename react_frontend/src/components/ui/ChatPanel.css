@@ -106,7 +106,8 @@
   .chat-starters span { padding: 0 14px; }
   /* The page scrolls instead of the log, and the message box stays in reach. */
   .chat-panel { padding-bottom: 130px; }
-  .chat-log { overflow: visible; scroll-margin-bottom: 170px; }
+  .chat-log { overflow: visible; }
+  .chat-end { scroll-margin-bottom: 130px; }
   .chat-panel .chat-box { position: fixed; z-index: 2; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); margin: 0; background: var(--bg-primary); box-shadow: 0 6px 26px rgba(4, 44, 78, 0.28); }
 }
 @media (prefers-reduced-motion: reduce) {

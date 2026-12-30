@@ -55,6 +55,13 @@ export const Hebrew: Story = {
   },
 }
 
+export const OneOfTwoSurfacesRemoved: Story = {
+  args: { requiredFiles: 2, surfaces: ['RuledSrf1.obj'] },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'Choose both again' })).toBeVisible()
+  },
+}
+
 export const OldFileThatExpired: Story = {
   args: {
     turns: [turn('1', { ask: 'Export it', reply: 'Your file is ready.', files: [{ download_token: 't', file_type: 'igs', is_current: false }] })],
@@ -66,6 +73,8 @@ export const OldFileThatExpired: Story = {
     await expect(await canvas.findByRole('alert')).toHaveTextContent('build again')
   },
 }
+
+const phoneBackend = createFakeChat(20)
 
 const conversationWith = (backend: ChatBackend): Story['render'] => function Conversation(args) {
   const chat = useChat(backend)
@@ -114,5 +123,27 @@ export const StopBeforeFirstEvent: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Stop' }))
     await expect(canvas.getAllByText('Stopping')[0]).toBeVisible()
     await expect(await canvas.findByText('Stopped.', {}, { timeout: 2000 })).toBeVisible()
+  },
+}
+
+/** The page scrolls here, not the log. The end of a long answer must stay above the message box. */
+export const LongAnswerOnPhone: Story = {
+  globals: { viewport: { value: 'mobile1' } },
+  render: function Phone(args) {
+    const chat = useChat(phoneBackend)
+    return (
+      <div style={{ paddingTop: 500 }}>
+        <ChatPanel {...args} turns={chat.turns} isRunning={isRunning(chat.turns.at(-1))} onSend={chat.send} onStop={chat.stop} />
+      </div>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Message' }), 'A slow answer{Enter}')
+    await canvas.findByRole('button', { name: 'Send' }, { timeout: 10000 })
+    const answer = canvas.getAllByText(/on purpose/).find(e => e.closest('.chat-log'))!
+    const box = canvas.getByRole('textbox', { name: 'Message' })
+    await expect(window.innerWidth).toBeLessThan(900)
+    await expect(answer.getBoundingClientRect().bottom).toBeLessThan(box.getBoundingClientRect().top)
   },
 }
