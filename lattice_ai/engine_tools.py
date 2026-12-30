@@ -89,7 +89,6 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
 
         The lattice is built only if the status is "done". "rejected" means that the settings cannot be built.
         "running" means that the build is not finished. Tell the user, and call this again only when they ask about it.
-        If the result is for earlier settings and the latest message asks to build the current ones, call this again.
         """
         nonlocal pending
         if pending is None:
@@ -103,10 +102,16 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
                 pending = None
             result = task.result()
         else:
-            result = BuildResult(status="running", message="The build takes longer than usual and continues.")
+            result = BuildResult(status="running", message=(
+                "The build takes longer than usual and continues. Only build_lattice can tell when it is done, "
+                "so call it again when the user asks about the build."
+            ))
         if state == workspace.lattice:
             return result
-        note = "This is the build of earlier settings. The current settings were not built."
+        note = (
+            "This is the build of earlier settings. The current settings were not built. "
+            "If the user's latest message asks to build them, call build_lattice again."
+        )
         return result.model_copy(update={"message": f"{result.message or ''} {note}".strip()})
 
     @server.tool()
