@@ -6,6 +6,7 @@ import time
 import base64
 import gzip
 import json
+import math
 import threading
 import uuid
 import contextlib
@@ -34,6 +35,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 MSDLL_TILE_CROSS          = 0
 MSDLL_TILE_DIAGONAL       = 1
 MSDLL_TILE_CROSS_DIAGONAL = 2
+# MSDLL_TILE_SPRING         = 3   # spring tile: disabled for now
 
 CALC_MODE_EXTRUSION  = 'extrusion'
 CALC_MODE_REVOLUTION = 'revolution'
@@ -49,6 +51,7 @@ TILE_TYPE_MAP = {
     "cross":          MSDLL_TILE_CROSS,
     "diagonal":       MSDLL_TILE_DIAGONAL,
     "cross_diagonal": MSDLL_TILE_CROSS_DIAGONAL,
+    # "spring":         MSDLL_TILE_SPRING,
     # "cross_diagonalx": MSDLL_TILE_CROSS_DIAGONAL
 }
 
@@ -57,6 +60,35 @@ VALID_CALC_MODES = {
     CALC_MODE_EXTRUSION,
     CALC_MODE_REVOLUTION
     }
+
+# Tile shape parameters arrive as an arbitrary-length list. The DLL takes a
+# plain double* and reads as many values as the tile type needs, so a list
+# shorter than that would make it read past the end of the array: pad short
+# lists with zeros up to the number of values that tile type reads
+# (TILE_PARAM_COUNTS; MIN_TILE_PARAMS for unlisted types). When adding a tile
+# type to TILE_TYPE_MAP, add its param count here too.
+DEFAULT_TILE_PARAMS = [0.2, 0.0, 0.4]
+MIN_TILE_PARAMS     = 3
+TILE_PARAM_COUNTS = {
+    "cross":          3,
+    "diagonal":       3,
+    "cross_diagonal": 3,
+    # "spring":         4,   # (#loops, helix diam., helix loop diam., base thickness)
+}
+
+
+# Tessellation tolerance, as the client sends it: a number in [0, 1], lower =
+# finer. Keep in sync with TESSELLATION_TOLERANCE in the frontend's
+# calculation_params.ts.
+TOLERANCE_MIN     = 0.0
+TOLERANCE_MAX     = 1.0
+TOLERANCE_DEFAULT = 0.5
+
+# What the DLL actually takes (MSDLLSetPolyTolerance): an integer fineness in
+# [2, 200], higher = finer; it rejects anything outside that range.
+# tolerance_to_fineness() maps the client's tolerance onto it.
+FINENESS_MIN = 2
+FINENESS_MAX = 200
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Queue capacity
@@ -319,9 +351,11 @@ DOWNLOAD_CACHE = {}
 
 # All do_* functions share one signature so CALC_MODE_DISPATCH can call any of
 # them the same way; each ignores the inputs its mode doesn't use (igs_path2 is
-# only set for ruling, extrude_length only matters for extrusion).
+# only set for ruling, extrude_length only matters for extrusion). `tolerance`
+# is the tessellation fineness (see parse_tolerance), applied by DllInstance
+# right before the DLL call.
 
-def do_revolution(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_params, grading_params, tile_type_int, extrude_length):
+def do_revolution(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_params, grading_params, tile_type_int, extrude_length, tolerance):
     out_igs = os.path.join(out_folder, "MSRevolv.igs").encode('ascii')
     out_obj = os.path.join(out_folder, "MSRevolv.obj").encode('ascii')
     dll_error = dll_instance.from_revolution(
@@ -330,6 +364,7 @@ def do_revolution(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile
         tile_type_int,
         tile_params,
         out_igs, out_obj,
+        tolerance,
     )
     if dll_error:
         raise RuntimeError(dll_error)
@@ -337,7 +372,7 @@ def do_revolution(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile
     return obj_content, "MSRevolv.obj", "MSRevolv.igs"
 
 
-def do_extrusion(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_params, grading_params, tile_type_int, extrude_length):
+def do_extrusion(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_params, grading_params, tile_type_int, extrude_length, tolerance):
     out_igs = os.path.join(out_folder, "MSExtrd.igs").encode('ascii')
     out_obj = os.path.join(out_folder, "MSExtrd.obj").encode('ascii')
     dll_error = dll_instance.from_extrusion(
@@ -347,6 +382,7 @@ def do_extrusion(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_
         tile_type_int,
         tile_params,
         out_igs, out_obj,
+        tolerance,
     )
     if dll_error:
         raise RuntimeError(dll_error)
@@ -355,7 +391,7 @@ def do_extrusion(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_
     return obj_content, "MSExtrd.obj", "MSExtrd.igs"
 
 
-def do_ruling(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_params, grading_params, tile_type_int, extrude_length):
+def do_ruling(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_params, grading_params, tile_type_int, extrude_length, tolerance):
     out_igs = os.path.join(out_folder, "MSRuled.igs").encode('ascii')
     out_obj = os.path.join(out_folder, "MSRuled.obj").encode('ascii')
 
@@ -365,6 +401,7 @@ def do_ruling(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_par
         tile_type_int,
         tile_params,
         out_igs, out_obj,
+        tolerance,
     )
     if dll_error:
         raise RuntimeError(dll_error)
@@ -373,19 +410,6 @@ def do_ruling(dll_instance, out_folder, igs_path, igs_path2, num_tiles, tile_par
     return obj_content, "MSRuled.obj", "MSRuled.igs"
 
 
-# Tile shape parameters arrive as an arbitrary-length list. The DLL takes a
-# plain double* and reads as many values as the tile type needs, so a list
-# shorter than that would make it read past the end of the array: pad short
-# lists with zeros up to the number of values that tile type reads
-# (TILE_PARAM_COUNTS; MIN_TILE_PARAMS for unlisted types). When adding a tile
-# type to TILE_TYPE_MAP, add its param count here too.
-DEFAULT_TILE_PARAMS = [0.2, 0.0, 0.4]
-MIN_TILE_PARAMS     = 3
-TILE_PARAM_COUNTS = {
-    "cross":          3,
-    "diagonal":       3,
-    "cross_diagonal": 3,
-}
 
 
 def parse_tile_params(raw, tile_type=None) -> list:
@@ -399,6 +423,31 @@ def parse_tile_params(raw, tile_type=None) -> list:
     params = [float(v) for v in raw]
     required = TILE_PARAM_COUNTS.get(tile_type, MIN_TILE_PARAMS)
     return params + [0.0] * (required - len(params))
+
+
+def tolerance_to_fineness(tolerance: float) -> int:
+    """Client tolerance in [0, 1] (lower = finer) -> the DLL's integer
+    fineness in [FINENESS_MIN, FINENESS_MAX] (higher = finer).
+    Logarithmic, so equal slider steps change the mesh by similar ratios:
+    0 -> 200, 0.5 -> 20, 1 -> 2."""
+    t = min(max(tolerance, TOLERANCE_MIN), TOLERANCE_MAX)
+    fineness = round(FINENESS_MAX * (FINENESS_MIN / FINENESS_MAX) ** t)
+    return min(max(fineness, FINENESS_MIN), FINENESS_MAX)
+
+
+def parse_tolerance(raw) -> int:
+    """Client tolerance (None/'' = TOLERANCE_DEFAULT), a number in
+    [TOLERANCE_MIN, TOLERANCE_MAX] -> the DLL's integer fineness (see
+    tolerance_to_fineness). Raises TypeError/ValueError otherwise, so a bad
+    value is reported before it ever reaches the DLL."""
+    if raw is None or raw == '':
+        raw = TOLERANCE_DEFAULT
+    if isinstance(raw, bool):
+        raise TypeError("tolerance must be a number, got bool")
+    value = float(raw)
+    if math.isnan(value) or not TOLERANCE_MIN <= value <= TOLERANCE_MAX:
+        raise ValueError(f"tolerance must be between {TOLERANCE_MIN} and {TOLERANCE_MAX}, got {raw}")
+    return tolerance_to_fineness(value)
 
 
 def tile_params_array(params):
@@ -465,7 +514,7 @@ def calculate_tile(dll_instance, tile_params, graded, tile_type_str, tolerance, 
             f"MSDLLGetTile: "
             f"  p={format_tile_params(tile_params)}"
             f"  g=({graded[0]:.2f},{graded[1]:.2f})"
-            f"  t=({tolerance:.2f})"
+            f"  t={tolerance}"
             f"  {timings['overall_ms']:.0f}ms",
             extra=_log_extra(sid),
         )
@@ -758,6 +807,7 @@ def handle_calculate(data):
         g2  = float(args.get('g2', 1.5))
         tile_params = parse_tile_params(args.get('tileParams'), tile_type)
         extrude_length = float(args.get('extrudeLength', 10.0))
+        tolerance = parse_tolerance(data.get('tolerance'))
     except (TypeError, ValueError) as exc:
         logger.exception(f"[CALC] Rejected the request ({calc_mode} mode) — one of the tile/grading numbers wasn't valid: {exc}", extra=_log_extra(sid))
         emit('error', {'msg': f'Invalid numeric argument: {exc}'})
@@ -768,7 +818,7 @@ def handle_calculate(data):
     _log_calc_step(
         silent,
         f"Request \"{filename}\" from {_client_ip(sid)} — {calc_mode}, {tile_type}, "
-        f"tiles {nt1}×{nt2}×{nt3}, g=({g1}, {g2}), p={format_tile_params(tile_params)}",
+        f"tiles {nt1}×{nt2}×{nt3}, g=({g1}, {g2}), p={format_tile_params(tile_params)}, t={tolerance}",
         sid,
     )
 
@@ -811,6 +861,7 @@ def handle_calculate(data):
         'calc_mode': calc_mode, 'tile_type_int': tile_type_int,
         'nt1': nt1, 'nt2': nt2, 'nt3': nt3, 'g1': g1, 'g2': g2,
         'tile_params': tile_params, 'extrude_length': extrude_length,
+        'tolerance': tolerance,
         'igs_bytes': igs_bytes, 'igs_bytes2': igs_bytes2,
         't_received': t_received, 'silent': silent,
     }
@@ -877,6 +928,7 @@ def _run_calculate_dll_phase(dll_instance, payload: dict, sid: str) -> dict | No
     g1, g2         = p['g1'], p['g2']
     tile_params    = p['tile_params']
     extrude_length = p['extrude_length']
+    tolerance      = p['tolerance']
     igs_bytes      = p['igs_bytes']
     igs_bytes2     = p['igs_bytes2']
 
@@ -906,6 +958,7 @@ def _run_calculate_dll_phase(dll_instance, payload: dict, sid: str) -> dict | No
             obj_content, out_obj_name, out_igs_name = dispatch_fn(
                 dll_instance, out_folder, igs_path, igs_path2,
                 curr_num_tiles, curr_tile_params, curr_graded, tile_type_int, extrude_length,
+                tolerance,
             )
     except FileNotFoundError as exc:
         logger.exception(f"[CALC] The native engine finished but didn't produce the expected output file ({calc_mode} mode): {exc}", extra=_log_extra(sid))
@@ -1066,7 +1119,7 @@ def handle_calculate_tile(data):
         tile_params = tile_params_array(parse_tile_params(data['values'], tile_type))
         graded1, graded2   = data.get('graded', [1, 1])
         graded  = (c_double * 2)(graded1, graded2)
-        tolerance = float(data.get('tolerance', 0.0))
+        tolerance = parse_tolerance(data.get('tolerance'))
 
         sid = request.sid
         if not dll_background_lane.try_acquire():
@@ -1092,7 +1145,10 @@ def handle_convert_igs_to_obj():
         return jsonify({'error': 'No file provided'}), 400
 
     igs_bytes = request.files['file'].read()
-    tolerance = float(request.form.get('tolerance', 0.0))
+    try:
+        tolerance = parse_tolerance(request.form.get('tolerance'))
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': f'Invalid tolerance: {exc}'}), 400
 
     # This route hits the same DLL as calculate_tile / silent calculate (on
     # every file upload, potentially twice concurrently in ruling mode), so

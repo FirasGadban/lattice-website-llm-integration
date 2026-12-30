@@ -142,8 +142,7 @@ def test_other_ranges_match_the_frontend():
     found = [(float(low), float(longest if high == "MAX_EXTRUSION_LENGTH" else high)) for low, high in found]
     lattice = [limits(LatticeState, name) for name in ("nt1", "nt2", "nt3", "extrude_length", "g1", "g2")]
     viewer = [limits(ViewerState, name) for name in ("specular_gray", "shininess")]
-    # The last slider in the menu is the tessellation tolerance, which has no effect in the DLL.
-    assert found[:-1] == lattice + viewer
+    assert found == lattice + viewer
 
 
 def test_other_defaults_match_the_frontend():

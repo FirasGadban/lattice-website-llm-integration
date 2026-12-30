@@ -193,7 +193,7 @@ Ranges and defaults follow the **frontend** (`calculation_params.ts`, `parameter
 
 Tile parameters are named here and converted to the DLL's ordered array in one place. Unknown fields are rejected.
 
-**Left out: tessellation tolerance.** The existing slider has no effect, because `dll_instance.py` never passes the value to the DLL. It gets no field or tool until that is fixed.
+**Left out: tessellation tolerance.** The slider works on the website, but the chat has no field or tool for it yet. `lattice_ai/engine.py` always builds with fineness 20, which is the slider's default (0.5).
 
 ### 4.2 Build safety rules
 
