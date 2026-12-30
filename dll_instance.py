@@ -31,6 +31,10 @@ class _PRInfoStruct(Structure):
 _PRInfoPtr = POINTER(_PRInfoStruct)
 _ProgressCB = CFUNCTYPE(None, _PRInfoPtr)
 
+# Loading one DLL file twice gives one shared copy, which keeps calling the callbacks
+# registered last, even after their DllInstance is gone. So no callback is ever freed.
+_registered_callbacks: list = []
+
 
 def _call(fn, *args):
     """Call a DLL function and return its decoded error string (or None)."""
@@ -71,20 +75,17 @@ class DllInstance:
         self._dll.MSDLLSetPolyTolerance.restype = c_char_p
         self._dll.MSDLLSetPolyTolerance.argtypes = [c_int]
 
-        # Kept as attributes, not locals — ctypes does not keep a Python
-        # reference to a CFUNCTYPE-wrapped callback alive on its own, and a
-        # garbage-collected callback crashes the process the next time the
-        # DLL invokes it.
-        self._cb_init_c = _ProgressCB(self._on_progress_init)
-        self._cb_update_c = _ProgressCB(self._on_progress_update)
-        self._cb_done_c = _ProgressCB(self._on_progress_done)
+        callbacks = [
+            _ProgressCB(self._on_progress_init),
+            _ProgressCB(self._on_progress_update),
+            _ProgressCB(self._on_progress_done),
+        ]
+        _registered_callbacks.extend(callbacks)
         self._dll.MSDLLSetProgressReportFuncs.restype = None
         self._dll.MSDLLSetProgressReportFuncs.argtypes = [
             _ProgressCB, _ProgressCB, _ProgressCB, c_void_p,
         ]
-        self._dll.MSDLLSetProgressReportFuncs(
-            self._cb_init_c, self._cb_update_c, self._cb_done_c, None,
-        )
+        self._dll.MSDLLSetProgressReportFuncs(*callbacks, None)
 
         self._enable_circular_poly_lists()
 

@@ -36,8 +36,7 @@ class FakeDll:
         return self.error
 
 
-# Session scope: the DLL keeps calling the last instance's callbacks, so freeing it early can crash later tests.
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def dll():
     return DllInstance(str(DLL), emit=lambda *event: None)
 
