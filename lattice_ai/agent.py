@@ -122,10 +122,26 @@ async def _openai_tools(client: Client) -> list[dict[str, Any]]:
     return [
         {
             "type": "function",
-            "function": {"name": tool.name, "description": tool.description, "parameters": tool.input_schema},
+            "function": {"name": tool.name, "description": tool.description, "parameters": _limits_as_text(tool.input_schema)},
         }
         for tool in (await client.list_tools()).tools
     ]
+
+
+def _limits_as_text(schema: Any) -> Any:
+    """Move number limits into the descriptions. The tools still check them.
+
+    llama.cpp stops the model from writing a number outside the limits, so a request for 50 becomes 5 and no tool refuses it.
+    """
+    if isinstance(schema, list):
+        return [_limits_as_text(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    schema = {key: _limits_as_text(value) for key, value in schema.items()}
+    if schema.get("type") in ("integer", "number") and "minimum" in schema and "maximum" in schema:
+        limits = f"Allowed: {schema.pop('minimum')} to {schema.pop('maximum')}."
+        schema["description"] = f"{schema.get('description', '')} {limits}".strip()
+    return schema
 
 
 async def _run_tool(client: Client, name: str, arguments: str) -> str:
