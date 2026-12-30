@@ -33,8 +33,8 @@ import {
   ACCEPTED_FILE_EXT,
   type ShadingMode,
 } from '../lib/parameters'
-import { CALC_MODE_DEFS, TESSELLATION_TOLERANCE, type CalcMode, type TileType } from '../calculation_params'
-import type { CalculateArgs, ValidationError } from '../api/types'
+import { CALC_MODE_DEFS, TESSELLATION_TOLERANCE, TILE_DEFS, type CalcMode, type TileType } from '../calculation_params'
+import type { CalculateArgs, SurfaceLoadedPayload, ValidationError, WorkspaceChanges } from '../api/types'
 
 /* ─── IGS conversion utility ─── */
 
@@ -566,6 +566,81 @@ export function ToolPage() {
     setOriginalIgsFile2(null)
     setMacroShapeGzB64(null)
   }, [])
+
+  /* ── Changes from the chat ──
+     Nothing here may report to the server: it already has these values. */
+  // The tile as last set. A second chat change can arrive before React renders the first.
+  const tileRef = React.useRef({ type: tileType, values: tileSliderValues })
+  React.useEffect(() => { tileRef.current = { type: tileType, values: tileSliderValues } }, [tileType, tileSliderValues])
+  // Goes up when the chat replaces the surfaces, so that a slow conversion cannot bring an old one back.
+  const chatLoadRef = React.useRef(0)
+
+  const applyChatChanges = React.useCallback((changes: WorkspaceChanges) => {
+    const apply = <T,>(value: T | undefined, set: (value: T) => void) => { if (value !== undefined) set(value) }
+    if (changes.calc_mode || changes.surfaces) {
+      const pendingPreviews = pendingMacroCountRef.current
+      chatLoadRef.current += 1
+      apply(changes.calc_mode, handleCalcModeChange)
+      // Both slots go, also when one surface stays: an old and a new one together can crash the engine.
+      handleClear1()
+      handleClear2()
+      // The handlers above forget the previews still on their way, which would then count as real builds.
+      pendingMacroCountRef.current = pendingPreviews
+    }
+    apply(changes.extrude_length, setExtrudeLength)
+    apply(changes.nt1, setNt1)
+    apply(changes.nt2, setNt2)
+    apply(changes.nt3, setNt3)
+    apply(changes.g1, setG1)
+    apply(changes.g2, setG2)
+    apply(changes.mesh_color, setMeshColor)
+    apply(changes.background_color, setBackgroundColor)
+    apply(changes.shading_mode, setShadingMode)
+    apply(changes.specular_gray, setSpecularGray)
+    apply(changes.shininess, setShininess)
+    apply(changes.camera_mode, handleCameraModeChange)
+
+    const current = tileRef.current
+    const type = changes.tile_type ?? current.type
+    const { sliders } = TILE_DEFS[type]
+    if (!changes.tile_type && !sliders.some(({ field }) => field in changes)) return
+    const values = sliders.map(({ field, defaultValue }, i) =>
+      changes[field] ?? (type === current.type ? current.values[i] : defaultValue))
+    tileRef.current = { type, values }
+    setTileType(type)
+    setTileSliderValues(values)
+    // During a build, this key belongs to the build.
+    if (!isCalculatingRef.current) pendingResetKey.current = changes.tile_type ?? null
+    socket.calculateTile({ type, values, tolerance: igsConversionTolerance })
+  }, [handleCalcModeChange, handleClear1, handleClear2, handleCameraModeChange, socket, igsConversionTolerance])
+
+  const loadChatSurface = React.useCallback(async ({ slot, name, igs_b64 }: SurfaceLoadedPayload) => {
+    const load = chatLoadRef.current
+    try {
+      const file = new File([Uint8Array.from(atob(igs_b64), char => char.charCodeAt(0))], name)
+      const { objFile, igsB64 } = await convertIgsFile(file, igsConversionTolerance)
+      if (load !== chatLoadRef.current) return
+      if (slot === 0) {
+        setOriginalIgsFile(file)
+        setUploadedFile(objFile)
+        setUploadedIgsB64(igsB64)
+      } else {
+        setOriginalIgsFile2(file)
+        setUploadedFile2(objFile)
+        setUploadedIgsB64_2(igsB64)
+      }
+      setResultGzB64(null)  // a tile preview that arrived meanwhile would hide the surface
+      setViewerResetKey('file-' + Date.now())
+    } catch (err) {
+      if (load === chatLoadRef.current) setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file')
+    }
+  }, [igsConversionTolerance])
+
+  React.useEffect(() => {
+    const offPatch = chatBackend.onWorkspacePatch(({ changes }) => applyChatChanges(changes))
+    const offSurface = chatBackend.onSurfaceLoaded(loadChatSurface)
+    return () => { offPatch(); offSurface() }
+  }, [applyChatChanges, loadChatSurface])
 
   /* ── Calculate ── */
   const handleCalculate = React.useCallback(async () => {
