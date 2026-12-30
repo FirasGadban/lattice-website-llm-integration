@@ -331,10 +331,11 @@ If the model fails mid-turn, completed actions remain and the user is told which
 
 Paths are never accepted from the browser or the model, only IDs. Identical uploads are stored once.
 
-**Sample compatibility** must be written down in a small manifest, because the files have no mode tags. Checked on the repo DLL:
+**Sample compatibility** is written down in `lattice_ai/surface_tools.py`, because the files have no mode tags. Checked by building every sample:
 
-- Extrusion and revolution: 22 of 23 samples work. `KnotVas1` fails ("not holding a surface").
-- Ruling, pairs that built: `RuledSrf1+2`, `RuledFat1+2`, `RuledFat3+4`, `RuledOvel1+2`, `RuledOvel1+RuledSrf2`, `DiskRuled+SquareRuled`. `KnotVas1` fails here too.
+- Extrusion: 18 of 23 samples work. 4 give a flat lattice, and `KnotVas1` fails ("not holding a surface").
+- Revolution: 7 of 23 samples work. 15 crash the engine or give a flat lattice, and `KnotVas1` fails.
+- Ruling: any two different samples work, unless they lie in the same plane. `KnotVas1` fails here too, and can end the whole process.
 
 ### Sessions
 

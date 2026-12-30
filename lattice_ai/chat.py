@@ -10,6 +10,7 @@ from dll_instance import DllInstance
 from lattice_ai.agent import LLMConfig, LLMError, run_turn
 from lattice_ai.engine_tools import DllEngine, Engine, register_engine_tools
 from lattice_ai.mcp_server import make_server
+from lattice_ai.surface_tools import register_surface_tools
 from lattice_ai.workspace import Workspace, changed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +24,7 @@ async def chat(engine: Engine) -> None:
     history: list = []
     print(f"Model: {config.model}. Send an empty line to stop. A running build finishes first and is not kept.")
     server = make_server(workspace)
+    register_surface_tools(server, workspace)
     register_engine_tools(server, workspace, engine)
     async with Client(server) as client:
         while text := _read_line():
