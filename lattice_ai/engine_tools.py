@@ -76,7 +76,10 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
 
     @server.tool()
     async def build_lattice() -> BuildResult:
-        """Build the lattice from the current settings. Call it only when the user asks for a build.
+        """Build the lattice from the current settings. A build can take minutes.
+
+        Call it only when the user's latest message asks for a build. An earlier request does not count, so do not
+        rebuild after a settings change. Offer a new build instead.
 
         The lattice is built only if the status is "done". "rejected" means that the settings cannot be built.
         "running" means that the build is not finished. Tell the user, and call this again only when they ask about it.
