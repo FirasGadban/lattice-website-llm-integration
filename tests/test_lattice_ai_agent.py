@@ -9,7 +9,7 @@ from mcp import Client
 
 from lattice_ai.agent import MAX_ROUNDS, MAX_TURNS, NO_REPLY, OUT_OF_ROUNDS, LLMConfig, LLMError, run_turn
 from lattice_ai.chat import chat
-from lattice_ai.check import run_case, run_case_patiently
+from lattice_ai.check import PretendEngine, run_case, run_case_patiently
 from lattice_ai.mcp_server import make_server
 from lattice_ai.state import LatticeState
 from lattice_ai.workspace import Workspace
@@ -181,12 +181,35 @@ def test_check_waits_when_the_server_limits_requests(model, monkeypatch):
     assert result.changes == {} and result.reply == "Me too."
 
 
+def test_check_reports_builds_and_exports_next_to_the_settings(model):
+    model.answers = [
+        calls("set_parameters", {"changes": {"nt2": 4}}), calls("build_lattice", {}),
+        calls("export_lattice", {"file_type": "obj"}), says("Done."),
+    ]
+    result = asyncio.run(run_case(config_for(model), ["Four tiles in Y, build it and export it as OBJ"]))
+    assert result.changes == {"nt2": 4, "engine": ["build", "obj"]}
+
+    model.answers = [calls("build_lattice", {}), calls("set_parameters", {"changes": {"nt2": 4}}), says("Done.")]
+    result = asyncio.run(run_case(config_for(model), ["Four tiles in Y, and build it"]))
+    assert result.changes == {"nt2": 4, "engine": ["build"], "outdated": True}
+
+
+def test_chat_builds_and_exports(model, monkeypatch):
+    lines = iter(["Build it and export it as IGS", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(lines))
+    monkeypatch.setattr(LLMConfig, "from_env", lambda: config_for(model))
+    model.answers = [calls("build_lattice", {}), calls("export_lattice", {"file_type": "igs"}), says("Done.")]
+    engine = PretendEngine()
+    asyncio.run(chat(engine))
+    assert engine.used == ["build", "igs"]
+
+
 def test_chat_keeps_the_conversation_and_prints_what_changed(model, monkeypatch, capsys):
     lines = iter(["Four tiles in Y", "Thanks", ""])
     monkeypatch.setattr("builtins.input", lambda prompt: next(lines))
     monkeypatch.setattr(LLMConfig, "from_env", lambda: config_for(model))
     model.answers = [calls("set_parameters", {"changes": {"nt2": 4}}), says("Done."), 401]
-    asyncio.run(chat())
+    asyncio.run(chat(PretendEngine()))
     printed = capsys.readouterr().out
     assert "Agent: Done.\nChanged: nt2=4\n" in printed
     assert "Error: The model server rejected the API key. Check LLM_API_KEY.\nChanged: nothing\n" in printed
