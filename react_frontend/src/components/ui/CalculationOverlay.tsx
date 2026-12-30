@@ -16,6 +16,8 @@ export interface CalculationOverlayProps {
    * which use the fabricated CALCULATING_PHRASES/FINALIZING_PHRASES
    * sequences instead. */
   waitingText: string
+  /** Cover only the work area of the chat layout, so the chat stays readable and usable. */
+  workAreaOnly?: boolean
 }
 
 const PHASE_HEADING: Record<CalcOverlayPhase, string> = {
@@ -30,7 +32,7 @@ const PHASE_LABEL: Record<CalcOverlayPhase, string> = {
   finalizing: 'Finalizing',
 }
 
-export const CalculationOverlay: React.FC<CalculationOverlayProps> = ({ isOpen, phase, waitingText }) => {
+export const CalculationOverlay: React.FC<CalculationOverlayProps> = ({ isOpen, phase, waitingText, workAreaOnly = false }) => {
   const [elapsedMs, setElapsedMs] = React.useState(0)
 
   // Restart the phrase clock every time the phase itself changes, so
@@ -53,8 +55,8 @@ export const CalculationOverlay: React.FC<CalculationOverlayProps> = ({ isOpen, 
   const phraseText = phase === 'waiting' ? waitingText : phrases[overlayPhraseIndex(elapsedMs, phrases.length)]
 
   return (
-    <div style={scrimStyle}>
-      <div role="alertdialog" aria-modal="true" aria-label={PHASE_HEADING[phase]} style={cardStyle}>
+    <div style={workAreaOnly ? { ...scrimStyle, position: 'absolute', gridArea: 'work' } : scrimStyle}>
+      <div role="alertdialog" aria-modal={!workAreaOnly} aria-label={PHASE_HEADING[phase]} style={cardStyle}>
         <div className="animate-spin" style={ringStyle} />
         <p style={headingStyle}>{PHASE_HEADING[phase]}</p>
         <p style={phraseStyle}>{phraseText}</p>

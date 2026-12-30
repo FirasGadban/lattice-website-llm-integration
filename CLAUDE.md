@@ -111,6 +111,8 @@ npm install
 npm run dev   # http://localhost:5173
 ```
 
+**Chat panel:** off by default (`VITE_CHAT=off` in `react_frontend/.env`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "export" or Hebrew play different samples (`src/api/fakeChat.ts`).
+
 **Storybook** (component development / visual testing):
 ```bash
 cd react_frontend
@@ -140,6 +142,7 @@ Every component in `components/ui/` has a `.stories.tsx` file alongside it.
 | `TileCard` | Card showing a tile type option |
 | `TileMenu` | Right-side panel: tile type picker + per-tile sliders; slider drags update state only, commits (mouse-up / badge Enter) fire `calculateTile` |
 | `LatticeMenu` | Left-side collapsible panel: tile preview, nt1/nt2/nt3/g1/g2 params, calculation mode, export button |
+| `ChatStart` / `ChatPanel` | Chat first screen and the conversation beside the viewer (`ChatPanel.tsx`). `ChatPanel` renders outside the part of the page that is frozen during a build |
 | `Toolbar` | Center top bar: file-add button, calculate button, zoom control, camera-mode toggle |
 
 ### 3D Viewer
@@ -156,6 +159,7 @@ Every component in `components/ui/` has a `.stories.tsx` file alongside it.
 | File | Exports |
 |------|---------|
 | `obj.ts` | `objGzB64ToBlobUrl(s)` — decodes server OBJ payload to a Blob URL; `useObjBlobUrl(s)` — React hook that wraps it with automatic revocation; `useObjGeometry(url)` — Suspense-loads an OBJ and merges it into one `BufferGeometry` |
+| `chat.ts` | `useChat(backend)` and `chatReducer`: turn chat events into a list of messages |
 | `utils.ts` | General helpers (cn, etc.) |
 
 ### Typed API layer (`src/api/`)
@@ -164,6 +168,7 @@ Every component in `components/ui/` has a `.stories.tsx` file alongside it.
 |------|---------|
 | `types.ts` | All payload interfaces (`CalculatePayload`, `ResultPayload`, `TileType`, etc.) |
 | `socketClient.ts` | `LatticeSocketClient` class — wraps all Socket.IO events behind typed methods; call `getLatticeSocket()` for the shared singleton |
+| `fakeChat.ts` | `createFakeChat()`: sample chat backend with the same methods as `LatticeSocketClient` |
 | `httpClient.ts` | `downloadResults(token)` — POSTs the download token and triggers a browser file save |
 | `index.ts` | Barrel export — import everything from `'../api'` |
 
