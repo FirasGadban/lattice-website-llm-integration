@@ -27,6 +27,27 @@ def _no_emit(event, sid, payload):
     pass
 
 
+def test_an_instance_keeps_working_after_another_one_of_the_same_file_is_gone(tmp_path):
+    """Runs in a subprocess, because the DLL jumps into freed memory if this breaks."""
+    script = textwrap.dedent(f"""
+        import gc
+        from pathlib import Path
+        from dll_instance import DllInstance
+        from lattice_ai.engine import build
+        from lattice_ai.state import LatticeState
+        kept = DllInstance({MAIN_DLL_PATH!r}, emit=lambda *a: None)
+        DllInstance({MAIN_DLL_PATH!r}, emit=lambda *a: None)
+        gc.collect()
+        disk = LatticeState(surfaces=("DiskSimpleSrf",), nt1=2, nt2=2, nt3=2)
+        assert build(kept, disk, Path({str(tmp_path / "build")!r})).faces
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=REPO_ROOT,
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr[-1000:]
+
+
 def test_get_tile_reports_dll_error_without_raising(tmp_path):
     """MSDLLGetTile on this specific invalid input (both radii 0.0) is a
     confirmed-flaky code path in the vendored DLL itself, not anything on
