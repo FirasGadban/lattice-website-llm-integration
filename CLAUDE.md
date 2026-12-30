@@ -111,7 +111,7 @@ npm install
 npm run dev   # http://localhost:5173
 ```
 
-**Chat panel:** off by default (`VITE_CHAT=off` in `react_frontend/.env`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "export" or Hebrew play different samples (`src/api/fakeChat.ts`).
+**Chat panel:** off by default (`VITE_CHAT=off` in `react_frontend/.env`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "export", "surface" or Hebrew play different samples (`src/api/fakeChat.ts`).
 
 **Storybook** (component development / visual testing):
 ```bash

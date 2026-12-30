@@ -34,25 +34,25 @@ export const TILE_DEFS: Record<string, TileDef> = {
         label: 'Cross',
         imageUrl: crossImg,
         sliders: [
-            { label: 'Outer Radius', min: 0.01, max: 0.5, defaultValue: 0.15, step: 0.01 },
-            { label: 'Inner Radius', min: 0.0, max: 0.5, defaultValue: 0.05, step: 0.01 },
+            { field: 'outer_radius', label: 'Outer Radius', min: 0.01, max: 0.5, defaultValue: 0.15, step: 0.01 },
+            { field: 'inner_radius', label: 'Inner Radius', min: 0.0, max: 0.5, defaultValue: 0.05, step: 0.01 },
         ],
     },
     [DIAGONAL]: {
         label: 'Diagonal',
         imageUrl: diagonalImg,
         sliders: [
-            { label: 'Center Size', min: 0.01, max: 0.49, defaultValue: 0.25, step: 0.01 },
-            { label: 'End-Arm Size', min: 0.01, max: 0.5, defaultValue: 0.25, step: 0.01 },
-            { label: 'Smoothing of Arms', min: 0.0, max: 1.0, defaultValue: 0.3, step: 0.01 },
+            { field: 'center_size', label: 'Center Size', min: 0.01, max: 0.49, defaultValue: 0.25, step: 0.01 },
+            { field: 'end_arm_size', label: 'End-Arm Size', min: 0.01, max: 0.5, defaultValue: 0.25, step: 0.01 },
+            { field: 'arm_smoothing', label: 'Smoothing of Arms', min: 0.0, max: 1.0, defaultValue: 0.3, step: 0.01 },
         ],
     },
     [CROSS_DIAGONAL]: {
         label: 'Cross Diagonal',
         imageUrl: crossDiagonalImg,
         sliders: [
-            { label: 'Cross Radius', min: 0.01, max: 0.4, defaultValue: 0.2, step: 0.01 },
-            { label: 'Diagonal Relative Radius', min: 0.01, max: 2.0, defaultValue: 0.5, step: 0.01 },
+            { field: 'cross_radius', label: 'Cross Radius', min: 0.01, max: 0.4, defaultValue: 0.2, step: 0.01 },
+            { field: 'diagonal_relative_radius', label: 'Diagonal Relative Radius', min: 0.01, max: 2.0, defaultValue: 0.5, step: 0.01 },
         ],
     },
     // Spring tile: disabled for now. To enable, uncomment this entry, its

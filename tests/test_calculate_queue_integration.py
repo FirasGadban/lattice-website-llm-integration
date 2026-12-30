@@ -1,6 +1,7 @@
 import base64
 import logging
 import os
+import threading
 import time
 
 import pytest
@@ -232,8 +233,31 @@ def test_silent_calculate_never_enters_the_main_queue_or_blocks_it(monkeypatch):
     time.sleep(0.2)
 
 
-def test_silent_calculate_is_dropped_when_the_background_lane_is_busy(monkeypatch):
+def test_previews_wait_for_the_background_lane(monkeypatch):
+    """A surface and a tile preview requested together must both arrive."""
+    _install_fake_revolution(monkeypatch, delay=0)
+    monkeypatch.setattr(main_module, 'calculate_tile', lambda *args: main_module.emit('result', {'kind': 'tile_obj'}))
+    c1 = main_module.socketio.test_client(main_module.app)
+    kinds = []
+
+    def _received(kind):
+        kinds.extend(m['args'][0]['kind'] for m in c1.get_received() if m['name'] == 'result')
+        return kind in kinds
+
+    for event, payload, kind in [
+        ('calculate', _calc_payload() | {'silent': True}, 'model_obj'),
+        ('calculate_tile', {'type': 'cross', 'values': [0.2, 0.1]}, 'tile_obj'),
+    ]:
+        assert main_module.dll_background_lane.try_acquire() is True
+        threading.Timer(0.2, main_module.dll_background_lane.release).start()
+        c1.emit(event, payload)
+        assert _wait_until(lambda: _received(kind)), f"{event} was dropped"
+        assert _wait_until(lambda: not main_module.dll_background_lane._busy)
+
+
+def test_silent_calculate_is_dropped_when_the_background_lane_stays_busy(monkeypatch):
     _install_fake_revolution(monkeypatch, delay=0.3)
+    monkeypatch.setattr(main_module, 'PREVIEW_WAIT_S', 0.05)
 
     c1 = main_module.socketio.test_client(main_module.app)
     # Drain the receive buffer from client connection

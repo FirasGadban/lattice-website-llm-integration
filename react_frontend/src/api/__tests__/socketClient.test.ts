@@ -256,6 +256,8 @@ describe('LatticeSocketClient', () => {
   it.each([
     ['chat_event', 'onChatEvent'],
     ['export_ready', 'onExportReady'],
+    ['workspace_state_patch', 'onWorkspacePatch'],
+    ['surface_loaded', 'onSurfaceLoaded'],
   ] as const)('delivers "%s" and unsubscribes', (event, method) => {
     const handler = vi.fn()
     const unsubscribe = client[method](handler)

@@ -53,7 +53,14 @@ export interface TileDef {
     sliders: SliderDef[]
 }
 
+export type TileSizeField =
+    | 'outer_radius' | 'inner_radius'
+    | 'center_size' | 'end_arm_size' | 'arm_smoothing'
+    | 'cross_radius' | 'diagonal_relative_radius'
+
 export interface SliderDef {
+    /** The server's name for this size, in lattice_ai/state.py. */
+    field: TileSizeField
     label: string
     min: number
     max: number

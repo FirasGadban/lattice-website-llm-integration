@@ -13,6 +13,8 @@ import type {
   ChatMessagePayload,
   ChatEvent,
   ExportReadyPayload,
+  WorkspacePatchPayload,
+  SurfaceLoadedPayload,
 } from './types';
 
 // ─── Raw server-emitted shapes (before normalisation) ────────────────────────
@@ -155,6 +157,16 @@ export class LatticeSocketClient {
     return () => this.socket.off('export_ready', handler);
   }
 
+  onWorkspacePatch(handler: (payload: WorkspacePatchPayload) => void): () => void {
+    this.socket.on('workspace_state_patch', handler);
+    return () => this.socket.off('workspace_state_patch', handler);
+  }
+
+  onSurfaceLoaded(handler: (payload: SurfaceLoadedPayload) => void): () => void {
+    this.socket.on('surface_loaded', handler);
+    return () => this.socket.off('surface_loaded', handler);
+  }
+
   // ── Internal ──────────────────────────────────────────────────────────────
 
   private resultHandlers = new Set<ResultHandler>();
@@ -182,7 +194,9 @@ export class LatticeSocketClient {
 }
 
 /** The part of the client that the chat uses, so a fake can stand in for it. */
-export type ChatBackend = Pick<LatticeSocketClient, 'sendChatMessage' | 'cancelChat' | 'onChatEvent' | 'onExportReady'>;
+export type ChatBackend = Pick<LatticeSocketClient,
+  | 'sendChatMessage' | 'cancelChat' | 'onChatEvent' | 'onExportReady'
+  | 'onWorkspacePatch' | 'onSurfaceLoaded'>;
 
 // ─── Singleton ────────────────────────────────────────────────────────────────
 

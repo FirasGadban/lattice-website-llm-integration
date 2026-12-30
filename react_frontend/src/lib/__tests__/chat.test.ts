@@ -77,6 +77,18 @@ describe('createFakeChat', () => {
     expect(play('error')).toMatchObject({ status: 'failed' })
   })
 
+  it('sends the new values of an answer to the page', () => {
+    const chat = createFakeChat(10)
+    const onPatch = vi.fn()
+    const onSurface = vi.fn()
+    chat.onWorkspacePatch(onPatch)
+    chat.onSurfaceLoaded(onSurface)
+    chat.sendChatMessage({ message_id: 'm1', text: 'use the disk surface' })
+    vi.runAllTimers()
+    expect(onPatch.mock.calls[0][0]).toEqual({ changes: { calc_mode: 'extrusion', surfaces: ['DiskSimpleSrf'] } })
+    expect(onSurface).toHaveBeenCalledOnce()
+  })
+
   it('stops when cancelled', () => {
     expect(play('slow', 100)).toMatchObject({ status: 'stopped' })
   })
