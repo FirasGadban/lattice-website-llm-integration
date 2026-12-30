@@ -40,10 +40,17 @@ class DllEngine:
         self._last: Build | None = None
 
     async def build(self, state: LatticeState) -> int:
-        """Build in a worker thread, so that the event loop stays free."""
+        """Build in a worker thread, so that the event loop stays free. Keeps only the files of the last good build."""
         folder = self._builds / f"{datetime.now():%Y%m%d-%H%M%S-%f}"
-        self._last = await asyncio.to_thread(build, self._dll, state, folder)
+        previous = self._last
+        try:
+            self._last = await asyncio.to_thread(build, self._dll, state, folder)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         self.built = state
+        if previous:
+            shutil.rmtree(previous.obj.parent, ignore_errors=True)
         return self._last.faces
 
     def export(self, file_type: FileType) -> str:
@@ -96,7 +103,9 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
         await asyncio.wait([task], timeout=BUILD_WAIT)
         if not task.done():
             return BuildResult(status="running", message="The build takes longer than usual and continues.")
-        pending = None
+        # Another call may have started a newer build since this one ended.
+        if pending and pending[1] is task:
+            pending = None
         return task.result()
 
     @server.tool()

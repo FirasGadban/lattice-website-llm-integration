@@ -127,6 +127,32 @@ def test_changed_settings_wait_until_the_running_build_ends(monkeypatch):
     drive(engine, steps)
 
 
+def test_a_late_answer_about_one_build_does_not_lose_the_next_build(monkeypatch):
+    engine = FakeEngine()
+    late, real_wait = asyncio.Event(), asyncio.wait
+
+    async def late_first_wait(tasks, timeout):
+        monkeypatch.setattr(asyncio, "wait", real_wait)
+        await real_wait(tasks, timeout=timeout)
+        await late.wait()
+
+    async def steps(call, workspace):
+        monkeypatch.setattr(asyncio, "wait", late_first_wait)
+        first = asyncio.create_task(call("build_lattice"))
+        while not engine.built:
+            await asyncio.sleep(0)
+        monkeypatch.setattr(engine_tools, "BUILD_WAIT", 0.01)
+        engine.finish.clear()
+        workspace.change("ui", "edit", lattice=OTHER)
+        assert (await call("build_lattice"))["status"] == "running"
+        late.set()
+        assert (await first)["status"] == "done"
+        assert (await call("build_lattice"))["status"] == "running"
+        assert engine.started == [DISK, OTHER]
+        engine.finish.set()
+    drive(engine, steps)
+
+
 def test_export_warns_only_while_the_settings_differ_from_the_build():
     async def steps(call, workspace):
         await call("build_lattice")
@@ -146,13 +172,15 @@ def test_export_refuses_other_file_types():
     drive(FakeEngine(), steps)
 
 
-def test_the_real_engine_exports_the_last_good_build(tmp_path):
+def test_the_real_engine_keeps_and_exports_only_the_last_good_build(tmp_path):
     engine = DllEngine(DllInstance(str(DLL), emit=lambda *event: None), tmp_path / "builds", tmp_path)
 
     async def steps(call, workspace):
+        await call("build_lattice")
         faces = (await call("build_lattice"))["faces"]
         workspace.change("ui", "edit", lattice=DISK.model_copy(update={"surfaces": ("KnotVas1",)}))
         assert (await call("build_lattice"))["status"] == "failed"
+        assert len(list((tmp_path / "builds").iterdir())) == 1
         workspace.undo("ui")
         obj, igs = [(await call("export_lattice", file_type=kind))["file_name"] for kind in ("obj", "igs")]
         assert Path(obj).name == obj
