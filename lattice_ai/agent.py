@@ -1,0 +1,163 @@
+"""Agent loop: lets any OpenAI-compatible model use the MCP tools."""
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import openai
+from dotenv import load_dotenv
+from mcp import Client
+
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env.local"
+MAX_ROUNDS = 10
+MAX_TURNS = 20
+MAX_RETRIES = 1
+OUT_OF_ROUNDS = "I stopped because this request took too many steps. Some of the changes may already be applied."
+NO_REPLY = "The model finished without a reply."
+
+SYSTEM_PROMPT = """You control a lattice design program through tools.
+
+Current settings: {state}
+Latest actions, oldest first ("ui" is the user, "llm" is you): {history}
+
+Rules:
+- When the user wants a change, call the tool. A question such as "can we increase it?" is a request to act.
+- When the user gives no amount, choose a moderate step yourself. Do not ask for one.
+- Put all the lattice settings that the user asked for into one set_parameters call. If it is refused, or part of it is not allowed,
+  do not apply the rest. Explain and stop.
+- Change only what the user asked for.
+- When a value is out of range or a tool refuses it, do not use a different value. Say why and offer the nearest allowed value.
+- Use undo, redo and reset for those requests. Do not set the old values yourself.
+- Say that something changed only after a tool result confirms it.
+- When the message is not about the lattice or the viewer, answer in one short sentence and call no tools.
+- Reply briefly, in the user's language."""
+
+
+class LLMError(Exception):
+    """The model could not answer. The message is safe to show to the user."""
+
+
+class RateLimited(LLMError):
+    """The model server refuses requests for now. Free models do this often."""
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    """Where the model is and how to reach it."""
+
+    base_url: str
+    model: str
+    api_key: str = field(repr=False)
+    timeout: float = 60.0
+
+    @classmethod
+    def from_env(cls) -> "LLMConfig":
+        """Read the LLM_* variables from the environment and .env.local."""
+        load_dotenv(ENV_FILE)
+        api_key = os.environ.get("LLM_API_KEY")
+        if not api_key:
+            raise LLMError(f"LLM_API_KEY is not set. Add it to {ENV_FILE.name}. Use 'none' for a local server.")
+        return cls(
+            base_url=os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+            model=os.environ.get("LLM_MODEL", "nvidia/nemotron-3.5-lightning:free"),
+            api_key=api_key,
+            timeout=float(os.environ.get("LLM_TIMEOUT", "60")),
+        )
+
+
+@dataclass(frozen=True)
+class Turn:
+    """The model's reply and the conversation including this turn."""
+
+    reply: str
+    history: list[dict[str, Any]]
+
+
+async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, Any]], text: str) -> Turn:
+    """Send one user message, run the tool calls that the model asks for, and return its reply.
+
+    Raises LLMError if the model fails. Tool calls that ran before the failure stay applied.
+    """
+    system = {"role": "system", "content": await _system_prompt(client)}
+    tools = await _openai_tools(client)
+    messages = [*_recent(history), {"role": "user", "content": text}]
+    async with openai.AsyncOpenAI(
+        base_url=config.base_url, api_key=config.api_key, timeout=config.timeout, max_retries=MAX_RETRIES
+    ) as llm:
+        for round_number in range(1, MAX_ROUNDS + 1):
+            # The last round allows no tools, so the model has to tell the user what it did.
+            tool_choice = "none" if round_number == MAX_ROUNDS else "auto"
+            answer = await _ask(llm, config, [system, *messages], tools, tool_choice)
+            if not answer.tool_calls:
+                answer.content = answer.content or NO_REPLY
+            messages.append(answer.model_dump(exclude_none=True))
+            if not answer.tool_calls:
+                return Turn(answer.content, messages)
+            for call in answer.tool_calls:
+                result = await _run_tool(client, call.function.name, call.function.arguments)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+    messages.append({"role": "assistant", "content": OUT_OF_ROUNDS})
+    return Turn(OUT_OF_ROUNDS, messages)
+
+
+def _recent(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the last MAX_TURNS turns. A turn is never cut, because each tool result needs its tool call."""
+    starts = [index for index, message in enumerate(history) if message["role"] == "user"]
+    return history[starts[-MAX_TURNS]:] if len(starts) > MAX_TURNS else history
+
+
+async def _system_prompt(client: Client) -> str:
+    """Return the system prompt with the current settings and the latest actions in it."""
+    state = await client.call_tool("get_state", {})
+    history = await client.call_tool("get_history", {})
+    return SYSTEM_PROMPT.format(state=_text(state), history=_text(history) or "none")
+
+
+async def _openai_tools(client: Client) -> list[dict[str, Any]]:
+    """Return the server's tools in the OpenAI function format."""
+    return [
+        {
+            "type": "function",
+            "function": {"name": tool.name, "description": tool.description, "parameters": tool.input_schema},
+        }
+        for tool in (await client.list_tools()).tools
+    ]
+
+
+async def _run_tool(client: Client, name: str, arguments: str) -> str:
+    """Run one tool call and return the text for the model. Errors are text too, so the model can correct itself."""
+    try:
+        parsed = json.loads(arguments or "{}")
+    except json.JSONDecodeError as error:
+        return f"Error: the arguments are not valid JSON ({error})."
+    if not isinstance(parsed, dict):
+        return "Error: the arguments must be a JSON object."
+    result = await client.call_tool(name, parsed)
+    return f"Error: {_text(result)}" if result.is_error else _text(result)
+
+
+def _text(result: Any) -> str:
+    """Return the text content of a tool result."""
+    return "\n".join(part.text for part in result.content if part.type == "text")
+
+
+async def _ask(llm: openai.AsyncOpenAI, config: LLMConfig, messages: list, tools: list, tool_choice: str) -> Any:
+    """Request one completion and turn every failure into a one-line LLMError."""
+    try:
+        completion = await llm.chat.completions.create(
+            model=config.model, messages=messages, tools=tools, tool_choice=tool_choice
+        )
+    except openai.AuthenticationError as error:
+        raise LLMError("The model server rejected the API key. Check LLM_API_KEY.") from error
+    except openai.RateLimitError as error:
+        raise RateLimited("The model server is limiting requests. Wait a minute and try again.") from error
+    except openai.APITimeoutError as error:
+        raise LLMError(f"The model did not answer within {config.timeout:g} seconds.") from error
+    except openai.APIConnectionError as error:
+        raise LLMError(f"Cannot reach the model server at {config.base_url}.") from error
+    except openai.APIStatusError as error:
+        raise LLMError(f"The model server returned error {error.status_code} for model {config.model}.") from error
+    if not getattr(completion, "choices", None):
+        raise LLMError("The model server sent no usable answer. Check LLM_BASE_URL, or try again.")
+    return completion.choices[0].message

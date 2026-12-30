@@ -15,6 +15,7 @@ callback for progress reporting.
 import ctypes
 import os
 import shutil
+import tempfile
 from ctypes import c_void_p, c_char_p, c_int, c_double, POINTER, Structure, CFUNCTYPE
 from typing import Callable
 
@@ -84,6 +85,31 @@ class DllInstance:
         self._dll.MSDLLSetProgressReportFuncs(
             self._cb_init_c, self._cb_update_c, self._cb_done_c, None,
         )
+
+        self._enable_circular_poly_lists()
+
+    def _enable_circular_poly_lists(self) -> None:
+        """MSDLLIGES2OBJ needs IRIT's "circular polygon lists" mode but never
+        turns it on itself (every other entry point does). If an upload is
+        the first call into a freshly loaded DLL, IRIT raises "BOOL_LIB:
+        Vertex list must be circular" and exit()s, killing the whole server.
+
+        The mode is process-global inside this loaded DLL and nothing turns
+        it off again, so one throwaway MSDLLGetTile call here fixes it for
+        the instance's lifetime. MSDLLSetPolyTolerance would also turn it
+        on, but it changes the tessellation of every later mesh as well;
+        MSDLLGetTile changes nothing else.
+
+        The real fix is a one-line DLL change: call
+        IritPrsrSetPolyListCirc(TRUE) at the top of MSDLLIGES2OBJ in
+        gershon/Interface.c. Once the DLL has that, this can go."""
+        params = (c_double * 3)(0.25, 0.25, 0.3)  # diagonal tile defaults
+        graded = (c_double * 2)(1.0, 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_obj = os.path.join(tmp, "warmup_tile.obj").encode("utf-8")
+            err = _call(self._dll.MSDLLGetTile, 1, params, graded, out_obj)
+        if err:
+            raise RuntimeError(f"DLL warm-up call MSDLLGetTile failed: {err}")
 
     @property
     def handle(self) -> int:

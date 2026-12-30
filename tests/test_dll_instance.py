@@ -202,6 +202,41 @@ def test_from_extrusion_passes_six_tile_params_through_ctypes():
     }
 
 
+def test_iges2obj_on_a_freshly_loaded_dll_does_not_crash_the_process(tmp_path):
+    """Regression: MSDLLIGES2OBJ relies on IRIT's "circular polygon lists"
+    mode but never turns it on itself — every other DLL entry point does.
+    So when an upload was the first DLL call after a server start, IRIT
+    raised "BOOL_LIB: Vertex list must be circular for proper adjacencies"
+    and exit()ed, killing the whole server. DllInstance now enables that
+    mode when it loads the DLL.
+
+    Runs in a subprocess for two reasons: the DLL's global state must be
+    fresh (this pytest process has already loaded and used it), and a
+    regression kills the process outright, which would take pytest with it."""
+    igs_path = os.path.join(REPO_ROOT, "samples", "igs", "DiskSimpleSrf.igs")
+    obj_path = str(tmp_path / "preview.obj")
+    script = textwrap.dedent(f"""
+        import sys
+        sys.path.insert(0, {REPO_ROOT!r})
+        from dll_instance import DllInstance
+        instance = DllInstance({MAIN_DLL_PATH!r}, emit=lambda *a: None)
+        err = instance.iges2obj({igs_path!r}.encode('ascii'), {obj_path!r}.encode('ascii'), 20)
+        print("IGES2OBJ_RETURNED", err)
+    """)
+    result = subprocess.run([sys.executable, "-c", script],
+                            capture_output=True, text=True, timeout=60)
+
+    assert result.returncode == 0, (
+        f"DLL process died (exit {result.returncode}).\n"
+        f"stdout:\n{result.stdout[-1000:]}\nstderr:\n{result.stderr[-1000:]}"
+    )
+    assert "IGES2OBJ_RETURNED None" in result.stdout
+    with open(obj_path) as f:
+        obj_text = f.read()
+    assert any(line.startswith("v ") for line in obj_text.splitlines())
+    assert any(line.startswith("f ") for line in obj_text.splitlines())
+
+
 class _RecordingDll:
     """Stands in for the loaded DLL: records the order of calls, so tests
     can check that the tolerance is set right before each OBJ-producing call."""
