@@ -109,9 +109,10 @@ def test_a_long_build_continues_and_the_next_call_returns_its_result(monkeypatch
     drive(engine, steps)
 
 
-def test_changed_settings_wait_until_the_running_build_ends(monkeypatch):
+@pytest.mark.parametrize("error, status, reason", [(None, "done", ""), (BuildFailed("It broke."), "failed", "It broke. ")])
+def test_a_long_build_is_reported_before_changed_settings_are_built(monkeypatch, error, status, reason):
     monkeypatch.setattr(engine_tools, "BUILD_WAIT", 0.01)
-    engine = FakeEngine()
+    engine = FakeEngine(error)
     engine.finish.clear()
 
     async def steps(call, workspace):
@@ -119,10 +120,13 @@ def test_changed_settings_wait_until_the_running_build_ends(monkeypatch):
         workspace.change("ui", "edit", lattice=OTHER)
         result = await call("build_lattice")
         assert result["status"] == "running" and "earlier settings" in result["message"]
-        assert engine.started == [DISK]
         engine.finish.set()
-        await asyncio.sleep(0.01)
-        assert (await call("build_lattice"))["status"] == "done"
+        result = await call("build_lattice")
+        assert result["status"] == status
+        assert result["message"].startswith(f"{reason}This is the build of earlier settings.")
+        assert engine.started == [DISK]
+        engine.error = None
+        assert await call("build_lattice") == {"status": "done", "faces": 12, "message": None}
         assert engine.started == [DISK, OTHER]
     drive(engine, steps)
 
@@ -144,6 +148,7 @@ def test_a_late_answer_about_one_build_does_not_lose_the_next_build(monkeypatch)
         monkeypatch.setattr(engine_tools, "BUILD_WAIT", 0.01)
         engine.finish.clear()
         workspace.change("ui", "edit", lattice=OTHER)
+        assert (await call("build_lattice"))["status"] == "done"
         assert (await call("build_lattice"))["status"] == "running"
         late.set()
         assert (await first)["status"] == "done"

@@ -11,17 +11,6 @@ from dll_instance import DllInstance
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAIN_DLL_PATH = os.path.join(REPO_ROOT, "gershon", "MSDLL64.dll")
 
-# DllInstance objects built here share the real DLL's progress-callback
-# registration with main_module.dll_main (conftest.py's `import main` loads
-# the same MAIN_DLL_PATH, and ctypes.CDLL reuses the already-loaded module
-# handle for a path already loaded in this process). Keeping every same-path
-# instance alive for the rest of the session — rather than letting a local
-# variable get garbage collected — avoids leaving the DLL's progress
-# callbacks pointing at a freed closure, which mirrors production anyway
-# (dll_main/dll_background are themselves never garbage collected for the
-# life of the process).
-_KEEP_ALIVE: list[DllInstance] = []
-
 
 def _no_emit(event, sid, payload):
     pass
@@ -90,7 +79,6 @@ def test_get_tile_reports_dll_error_without_raising(tmp_path):
 def test_two_instances_from_the_same_path_have_distinct_handles():
     a = DllInstance(MAIN_DLL_PATH, emit=_no_emit)
     b = DllInstance(MAIN_DLL_PATH, emit=_no_emit)
-    _KEEP_ALIVE.extend([a, b])
     # ctypes.CDLL on Windows can return a cached handle for a path already
     # loaded in this process — this pins today's actual observed behavior
     # (each DllInstance in production loads a DIFFERENT file path, so this
@@ -107,7 +95,6 @@ def test_set_current_sid_gates_progress_emits():
         received.append((event, sid, payload))
 
     instance = DllInstance(MAIN_DLL_PATH, emit=emit)
-    _KEEP_ALIVE.append(instance)
     # No sid set yet — a manual callback invocation must not emit.
     instance._on_progress_update(_fake_progress_struct(42))
     assert received == []
@@ -161,7 +148,6 @@ def test_prepare_background_dll_copy_is_idempotent_across_restarts(tmp_path):
 
 def test_assert_distinct_dll_instances_passes_for_two_real_loads():
     a = DllInstance(MAIN_DLL_PATH, emit=_no_emit)
-    _KEEP_ALIVE.append(a)
     b_path = prepare_background_dll_copy(
         MAIN_DLL_PATH, MAIN_DLL_MANIFEST_PATH,
         dest_dir=os.path.join(REPO_ROOT, "tmp", "test_dll_background_instance"),
@@ -188,7 +174,6 @@ def test_from_extrusion_passes_six_tile_params_through_ctypes():
     with the exact argtypes DllInstance declares, so the values below are
     read back through a real double* — what the DLL itself would see."""
     instance = DllInstance(MAIN_DLL_PATH, emit=_no_emit)
-    _KEEP_ALIVE.append(instance)
     real_fn = instance._dll.MSDLLMSFromExtrusion
     seen = {}
 
@@ -280,7 +265,6 @@ class _RecordingDll:
 
 def _instance_with(fake_dll):
     instance = DllInstance(MAIN_DLL_PATH, emit=_no_emit)
-    _KEEP_ALIVE.append(instance)
     instance._dll = fake_dll
     return instance
 
@@ -317,6 +301,5 @@ def test_rejected_tolerance_skips_the_call_and_returns_the_error(dll_fn):
 @pytest.mark.parametrize("tolerance, ok", [(1, False), (2, True), (20, True), (200, True), (201, False)])
 def test_real_dll_tolerance_range(tolerance, ok):
     instance = DllInstance(MAIN_DLL_PATH, emit=_no_emit)
-    _KEEP_ALIVE.append(instance)
     err = instance.set_poly_tolerance(tolerance)
     assert (err is None) == ok, err

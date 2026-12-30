@@ -1,6 +1,5 @@
 """Command-line chat. Run `python -m lattice_ai.chat`."""
 import asyncio
-import logging
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,7 +21,7 @@ async def chat(engine: Engine) -> None:
     config = LLMConfig.from_env()
     workspace = Workspace()
     history: list = []
-    print(f"Model: {config.model}. Send an empty line to stop.")
+    print(f"Model: {config.model}. Send an empty line to stop. A running build finishes first and is not kept.")
     server = make_server(workspace)
     register_engine_tools(server, workspace, engine)
     async with Client(server) as client:
@@ -47,8 +46,6 @@ def _read_line() -> str:
 
 
 if __name__ == "__main__":
-    # The model handles refused calls, so the SDK's log line about each one is noise here.
-    logging.getLogger("mcp").setLevel(logging.CRITICAL)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
     try:

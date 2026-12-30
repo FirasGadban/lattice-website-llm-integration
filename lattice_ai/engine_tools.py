@@ -42,16 +42,15 @@ class DllEngine:
     async def build(self, state: LatticeState) -> int:
         """Build in a worker thread, so that the event loop stays free. Keeps only the files of the last good build."""
         folder = self._builds / f"{datetime.now():%Y%m%d-%H%M%S-%f}"
-        previous = self._last
         try:
-            self._last = await asyncio.to_thread(build, self._dll, state, folder)
+            finished = await asyncio.to_thread(build, self._dll, state, folder)
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
-        self.built = state
+        previous, self._last, self.built = self._last, finished, state
         if previous:
             shutil.rmtree(previous.obj.parent, ignore_errors=True)
-        return self._last.faces
+        return finished.faces
 
     def export(self, file_type: FileType) -> str:
         """Copy a file of the last finished build to the exports folder."""
@@ -92,21 +91,22 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
         "running" means that the build is not finished. Tell the user, and call this again only when they ask about it.
         """
         nonlocal pending
-        if pending is None or (pending[1].done() and pending[0] != workspace.lattice):
+        if pending is None:
             pending = workspace.lattice, asyncio.create_task(_build(engine, workspace.lattice))
         state, task = pending
-        if state != workspace.lattice:
-            return BuildResult(status="running", message=(
-                "A build with earlier settings is still running, so the current settings were not built. Try again later."
-            ))
         # Unlike wait_for, this leaves the build running after the time limit or a cancelled call.
         await asyncio.wait([task], timeout=BUILD_WAIT)
-        if not task.done():
-            return BuildResult(status="running", message="The build takes longer than usual and continues.")
-        # Another call may have started a newer build since this one ended.
-        if pending and pending[1] is task:
-            pending = None
-        return task.result()
+        if task.done():
+            # Another call may have started a newer build since this one ended.
+            if pending and pending[1] is task:
+                pending = None
+            result = task.result()
+        else:
+            result = BuildResult(status="running", message="The build takes longer than usual and continues.")
+        if state == workspace.lattice:
+            return result
+        note = "This is the build of earlier settings. The current settings were not built."
+        return result.model_copy(update={"message": f"{result.message or ''} {note}".strip()})
 
     @server.tool()
     async def export_lattice(file_type: FileType) -> ExportResult:

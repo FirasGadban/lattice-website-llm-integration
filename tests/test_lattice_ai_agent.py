@@ -189,6 +189,10 @@ def test_check_reports_builds_and_exports_next_to_the_settings(model):
     result = asyncio.run(run_case(config_for(model), ["Four tiles in Y, build it and export it as OBJ"]))
     assert result.changes == {"nt2": 4, "engine": ["build", "obj"]}
 
+    model.answers = [calls("build_lattice", {}), calls("set_parameters", {"changes": {"nt2": 4}}), says("Done.")]
+    result = asyncio.run(run_case(config_for(model), ["Four tiles in Y, and build it"]))
+    assert result.changes == {"nt2": 4, "engine": ["build"], "outdated": True}
+
 
 def test_chat_builds_and_exports(model, monkeypatch):
     lines = iter(["Build it and export it as IGS", ""])
