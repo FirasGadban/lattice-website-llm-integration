@@ -307,6 +307,18 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 | → browser | `chat_event` | `{conversation_id, message_id, type, ...}` with type `status`, `action`, `delta`, `done` or `error` |
 | → browser | `export_ready` | `{download_token, file_type, is_current}` |
 
+`chat_event` fields, by type. The browser code is `react_frontend/src/api/types.ts`:
+
+| Type | Fields | Notes |
+| :--- | :--- | :--- |
+| `status` | `state`: `thinking` or `building` | Sent as soon as a message arrives. The browser learns the ID of a new conversation from it, and can only cancel after that. |
+| `action` | `action_id`, `changes`: list of `{field, from, to}` | Field names from `Workspace.values()` |
+| `delta` | `text` | Optional: a piece of the reply |
+| `done` | `text`, `cancelled?` | The whole reply. After `chat_cancel`, `cancelled` is true and `text` may be empty. |
+| `error` | `message` | Safe to show to the user |
+
+`done` and `error` end the message. The browser ignores later events for it, except `export_ready`, which it adds to the latest message.
+
 `ui_action` types are `set_fields`, `set_surfaces`, `clear_surfaces`, `reset`, `undo` and `redo`. A repeated `message_id` is ignored, so a reconnect cannot run the same request twice.
 
 ### 5.4 Agent loop
