@@ -15,6 +15,7 @@ from mcp import Client
 
 from lattice_ai.agent import LLMConfig, LLMError, RateLimited, run_turn
 from lattice_ai.mcp_server import make_server
+from lattice_ai.surface_tools import register_surface_tools
 from lattice_ai.workspace import Workspace, changed
 
 RUNS = 3
@@ -55,6 +56,9 @@ CASES: list[tuple[list[str], Expected]] = [
      exactly(tile_type="cross_diagonal", cross_radius=0.3, diagonal_relative_radius=0.8, nt1=2, nt2=2)),
     (["3 tiles in every direction, grading from 0.5 to 1.5"], exactly(nt1=3, nt2=3, nt3=3, g1=0.5, g2=1.5)),
     (["Switch to revolution mode"], exactly(calc_mode="revolution")),
+    (["Use DiskSimpleSrf in extrusion mode"], exactly(surfaces=("DiskSimpleSrf",))),
+    (["Rule between RuledSrf1 and RuledSrf2"], exactly(calc_mode="ruling", surfaces=("RuledSrf1", "RuledSrf2"))),
+    (["Use the surface TeapotSrf"], NOTHING),
     (["תגדיל את מספר האריחים בציר Y ל-5"], exactly(nt2=5)),
     (["Make the lattice red"], exactly(mesh_color="#ff0000")),
     (["Use a dark background and an orthographic camera"], dark_and_orthographic),
@@ -89,11 +93,13 @@ async def run_case(config: LLMConfig, prompts: list[str]) -> Result:
     errors that leave it in an ExceptionGroup.
     """
     workspace = Workspace()
+    server = make_server(workspace)
+    register_surface_tools(server, workspace)
     before = workspace.values()
     history: list = []
     reply = ""
     start = time.perf_counter()
-    async with Client(make_server(workspace)) as client:
+    async with Client(server) as client:
         try:
             for prompt in prompts:
                 turn = await run_turn(config, client, history, prompt)

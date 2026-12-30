@@ -7,6 +7,7 @@ from mcp import Client
 
 from lattice_ai.agent import LLMConfig, LLMError, run_turn
 from lattice_ai.mcp_server import make_server
+from lattice_ai.surface_tools import register_surface_tools
 from lattice_ai.workspace import Workspace, changed
 
 
@@ -14,9 +15,11 @@ async def chat() -> None:
     """Read messages until the user sends an empty line or closes the input."""
     config = LLMConfig.from_env()
     workspace = Workspace()
+    server = make_server(workspace)
+    register_surface_tools(server, workspace)
     history: list = []
     print(f"Model: {config.model}. Send an empty line to stop.")
-    async with Client(make_server(workspace)) as client:
+    async with Client(server) as client:
         while text := _read_line():
             before = workspace.values()
             try:
