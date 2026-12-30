@@ -20,7 +20,7 @@ react_frontend/dist/
 react_frontend/.storybook-static/
 
 # Editor / OS
-.claude/settings.local.json
+.claude/
 .DS_Store
 Thumbs.db
 .firecrawl/

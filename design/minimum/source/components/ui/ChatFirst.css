@@ -1,0 +1,131 @@
+/* Chat first. Colors and type come from tokens.css; the panels, toolbar and viewer are the page's own. */
+
+.cf-page.is-working { --banner-scale: 0.46; --banner-height: calc(157px * var(--banner-scale)); --banner-left-w: calc(360px * var(--banner-scale)); --banner-right-w: calc(232px * var(--banner-scale)); --banner-circle-size: calc(496px * var(--banner-scale)); }
+.cf-start, .cf-chat, .cf-settings-toggle { font-family: var(--font-body); letter-spacing: normal; color: var(--text-base); }
+.cf-start p, .cf-chat p, .cf-chat dl, .cf-chat dd { margin: 0; }
+
+/* ── First screen ── */
+.cf-start { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 40px 20px 36px; background: #e3e3e3; transition: background 0.15s; }
+.cf-start.is-over { background: #cfe3f1; }
+.cf-start h1 { margin: 0; font: 600 42px/1.15 var(--font-heading); letter-spacing: -0.02em; text-align: center; text-wrap: balance; color: var(--navy-dark); }
+
+.cf-box { view-transition-name: cf-box; display: flex; flex-direction: column; gap: 8px; padding: 14px 12px 12px 18px; border-radius: 20px; background: var(--bg-primary); box-shadow: 0 2px 8px rgba(4, 44, 78, 0.14); cursor: text; transition: box-shadow 0.15s; }
+.cf-box:focus-within { box-shadow: 0 0 0 2px var(--blue-bright), 0 6px 20px rgba(4, 44, 78, 0.14); }
+.cf-box.is-big { width: min(760px, 100%); padding: 22px 16px 16px 26px; border-radius: 26px; box-shadow: 0 12px 40px rgba(4, 44, 78, 0.18); }
+.cf-box.is-big:focus-within { box-shadow: 0 0 0 2px var(--blue-bright), 0 14px 44px rgba(4, 44, 78, 0.2); }
+.cf-box textarea { width: 100%; max-height: 132px; padding: 0; border: 0; outline: 0; resize: none; background: none; color: inherit; font: 400 16px/24px var(--font-body); letter-spacing: normal; }
+.cf-box.is-big textarea { font-size: 20px; line-height: 29px; max-height: 174px; }
+.cf-box textarea::placeholder { color: #666878; opacity: 1; }
+.cf-tools { display: flex; align-items: center; gap: 8px; }
+.cf-attach, .cf-file { display: inline-flex; align-items: center; gap: 7px; height: 36px; margin-left: -6px; padding: 0 14px 0 10px; border: 0; border-radius: 18px; background: none; font: 500 14px/1 var(--font-body); color: var(--text-secondary); }
+.cf-attach { cursor: pointer; transition: background 0.15s, color 0.15s; }
+.cf-attach:hover { background: var(--bg-tertiary); color: var(--text-base); }
+.cf-file { margin-left: 0; padding: 0 5px 0 14px; background: #d9eaf6; color: var(--navy-dark); min-width: 0; max-width: 230px; }
+.cf-file button, .cf-send { flex: none; }
+.cf-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.cf-file button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.cf-file button:hover { background: rgba(4, 44, 78, 0.14); }
+.cf-send { display: grid; place-items: center; width: 40px; height: 40px; margin-left: auto; border: 0; border-radius: 50%; background: var(--navy-primary); color: #fff; cursor: pointer; transition: background 0.15s, transform 0.12s; }
+.cf-send:hover:not(:disabled) { background: var(--blue-bright); }
+.cf-send:active:not(:disabled) { transform: scale(0.93); }
+.cf-send:disabled { background: #d5d8e0; color: #6d7180; cursor: default; }
+.is-big .cf-send { width: 46px; height: 46px; }
+
+.cf-starters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; width: min(760px, 100%); }
+.cf-starters button { display: flex; flex-direction: column; padding: 0; border: 0; border-radius: 18px; background: var(--bg-primary); overflow: hidden; cursor: pointer; text-align: left; font: 500 15px/1.35 var(--font-body); letter-spacing: normal; color: var(--text-base); box-shadow: 0 1px 3px rgba(4, 44, 78, 0.12); transition: box-shadow 0.2s, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+.cf-starters img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+.cf-starters span { padding: 0 16px 14px; }
+.cf-starters button:hover { box-shadow: 0 10px 26px rgba(4, 44, 78, 0.2); transform: translateY(-3px); }
+.cf-starters button:hover img { transform: scale(1.06); }
+.cf-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; font-size: 14px; line-height: 1.5; color: #4f5162; text-align: center; }
+.cf-foot button, .cf-undo, .cf-chat header button { border: 0; padding: 0; background: none; cursor: pointer; color: #0459b0; font: 600 14px/1.5 var(--font-body); letter-spacing: normal; }
+.cf-foot button:hover, .cf-undo:hover, .cf-chat header button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cf-error { color: var(--text-error); font-weight: 500; }
+
+/* ── Chat beside the shape ── */
+.cf-work { flex: none; display: grid; grid-template-columns: 408px minmax(0, 1fr); height: max(520px, calc(100vh - var(--chrome-top, 0px) - 157px * 0.46)); background: #e3e3e3; }
+.cf-work.has-settings { grid-template-columns: 372px minmax(0, 1fr) auto; }
+.cf-chat { display: flex; flex-direction: column; min-height: 0; background: var(--bg-primary); box-shadow: 2px 0 10px rgba(4, 44, 78, 0.08); z-index: 1; }
+.cf-chat header { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 6px; }
+.cf-chat h2 { margin: 0; font: 600 18px/1.4 var(--font-heading); }
+.cf-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 12px 20px 20px; font-size: 15px; line-height: 1.55; scrollbar-width: thin; scrollbar-color: #c9c9d3 transparent; }
+.cf-hint { color: var(--text-secondary); }
+.cf-ask { align-self: flex-end; max-width: 86%; margin-top: 8px !important; padding: 9px 15px; border-radius: 18px; background: var(--navy-primary); color: #fff; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cf-ask:first-child { margin-top: 0 !important; }
+.cf-answer { display: grid; gap: 10px; justify-items: start; overflow-wrap: anywhere; animation: cf-in 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+.cf-answer > p { width: 100%; }
+@keyframes cf-in { from { opacity: 0; transform: translateY(10px); } }
+.cf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cf-picture { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: #f3f5f8; cursor: pointer; color: var(--navy-dark); font: 600 13px/1 var(--font-body); }
+.cf-picture img { display: block; width: 100%; height: 168px; object-fit: cover; mix-blend-mode: multiply; transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1); animation: cf-in 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+.cf-picture span { position: absolute; left: 8px; bottom: 8px; padding: 7px 11px; border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(4, 44, 78, 0.2); }
+.cf-picture:hover:not(:disabled) img { transform: scale(1.05); }
+.cf-picture[aria-current='true'] { cursor: default; box-shadow: inset 0 0 0 2px var(--blue-bright); }
+.cf-picture[aria-current='true'] span { background: var(--blue-bright); color: #fff; box-shadow: none; }
+.cf-answer details { width: 100%; font-size: 14px; }
+.cf-answer summary { width: fit-content; cursor: pointer; color: var(--text-secondary); }
+.cf-answer summary:hover { color: var(--text-base); }
+.cf-answer dl div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border-base); }
+.cf-answer dt { color: var(--text-secondary); }
+.cf-answer dd { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.cf-answer dd span { font-weight: 400; color: var(--text-secondary); }
+.cf-next { display: flex; flex-wrap: wrap; gap: 8px; }
+.cf-next button { border: 0; border-radius: 18px; padding: 8px 15px; background: #d9eaf6; color: var(--navy-dark); cursor: pointer; font: 500 14px/1.35 var(--font-body); letter-spacing: normal; transition: background 0.15s; }
+.cf-next button:hover { background: #bcdaf0; }
+.cf-chat .cf-box { flex: none; margin: 0 14px 14px; background: #f1f2f6; box-shadow: none; }
+.cf-chat .cf-box:focus-within { background: #fff; box-shadow: 0 0 0 2px var(--blue-bright); }
+.cf-dots { display: flex; align-items: center; gap: 6px; height: 24px; }
+.cf-dots span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cf-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--navy-primary); animation: cf-dot 0.9s infinite alternate; }
+.cf-dots i:nth-of-type(2) { animation-delay: 0.15s; }
+.cf-dots i:nth-of-type(3) { animation-delay: 0.3s; }
+@keyframes cf-dot { from { opacity: 0.2; } }
+
+/* ── The page's own parts, in their new places ── */
+.cf-stage { min-width: 0; min-height: 0; display: flex; }
+.cf-stage > div { padding: 16px !important; }
+.cf-toolrow { display: flex; align-items: flex-start; gap: 11px; }
+.cf-toolrow > :first-child { flex: 1; min-width: 0; }
+.cf-settings-toggle { flex: none; display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--bg-primary); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15); cursor: pointer; font-size: 12px; font-weight: 600; transition: background 0.15s, color 0.15s; }
+.cf-settings-toggle:hover { background: #f1f2f6; }
+.cf-settings-toggle[aria-expanded='true'] { background: var(--navy-primary); color: #fff; }
+.cf-settings { width: 332px; min-height: 0; overflow-y: auto; display: grid; align-content: start; justify-items: center; gap: 14px; padding: 16px; padding-left: 0; scrollbar-width: thin; animation: cf-side 0.26s cubic-bezier(0.16, 1, 0.3, 1); }
+.cf-settings > * { width: 300px !important; max-height: none !important; overflow: visible !important; }
+@keyframes cf-side { from { opacity: 0; transform: translateX(24px); } }
+
+.cf-start button:focus-visible, .cf-chat button:focus-visible, .cf-chat summary:focus-visible, .cf-log:focus-visible, .cf-settings-toggle:focus-visible { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
+
+/* The question box travels from the first screen to its place beside the shape. */
+::view-transition-group(cf-box) { animation-duration: 0.45s; animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.25s; }
+
+@media (max-width: 1320px) {
+  .cf-work { grid-template-columns: 360px minmax(0, 1fr); }
+  .cf-work.has-settings { grid-template-columns: 320px minmax(0, 1fr) auto; }
+}
+@media (max-width: 900px) {
+  .cf-page.is-working { --banner-scale: 0.36; }
+  .cf-start { justify-content: flex-start; padding: 28px 14px; gap: 18px; }
+  .cf-start h1 { font-size: 30px; }
+  .cf-box.is-big { padding: 18px 12px 12px 18px; border-radius: 22px; }
+  .cf-box.is-big textarea { font-size: 17px; line-height: 25px; }
+  .cf-starters { grid-template-columns: 1fr; gap: 10px; }
+  .cf-starters button { flex-direction: row; align-items: center; }
+  .cf-starters img { width: 112px; height: 74px; aspect-ratio: auto; }
+  .cf-starters span { padding: 0 14px; }
+  .cf-work, .cf-work.has-settings { display: flex; flex-direction: column; height: auto; }
+  .cf-stage { order: 0; }
+  .cf-stage > div { padding: 12px !important; }
+  .cf-toolrow { position: relative; }
+  .cf-settings-toggle { position: absolute; right: 0; top: 0; }
+  .cf-stage .cf-viewer { height: 42vh !important; min-height: 260px !important; }
+  .cf-settings { order: 1; width: 100%; padding: 0 12px 14px; overflow: visible; }
+  .cf-chat { order: 2; border-radius: 20px 20px 0 0; padding-bottom: 96px; }
+  .cf-log { overflow: visible; }
+  .cf-chat .cf-box { position: fixed; z-index: 50; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); margin: 0; background: #fff; box-shadow: 0 6px 26px rgba(4, 44, 78, 0.28); }
+  .cf-page.is-working footer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-answer, .cf-dots i, .cf-settings, .cf-picture img, .cf-starters button, .cf-starters img { animation: none; transition: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
