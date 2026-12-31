@@ -6,13 +6,16 @@ import type { MockInstance } from 'vitest'
 const mockOn  = vi.fn()
 const mockOff = vi.fn()
 const mockEmit = vi.fn()
+const mockEmitWithAck = vi.fn()
+const connection = vi.hoisted(() => ({ connected: true }))
 
 vi.mock('socket.io-client', () => ({
   io: () => ({
     on:         mockOn,
     off:        mockOff,
     emit:       mockEmit,
-    connected:  true,
+    timeout:    () => ({ emitWithAck: mockEmitWithAck }),
+    get connected() { return connection.connected },
     disconnect: vi.fn(),
   }),
 }))
@@ -246,14 +249,35 @@ describe('LatticeSocketClient', () => {
     expect(mockEmit).toHaveBeenCalledWith('calculate', payload)
   })
 
-  it('sends chat messages and cancels a conversation', () => {
-    client.sendChatMessage({ message_id: 'm1', text: 'hello' })
-    expect(mockEmit).toHaveBeenCalledWith('chat_message', { message_id: 'm1', text: 'hello' })
+  it('opens a workspace and cancels a conversation', () => {
+    client.openWorkspace('w1')
+    expect(mockEmit).toHaveBeenCalledWith('workspace_open', { workspace_id: 'w1' })
     client.cancelChat('c1')
     expect(mockEmit).toHaveBeenCalledWith('chat_cancel', { conversation_id: 'c1' })
   })
 
+  it('returns the answer of the server to a chat message and to a change', async () => {
+    mockEmitWithAck.mockResolvedValue({ error: 'busy' })
+    expect(await client.sendChatMessage({ message_id: 'm1', text: 'hello' })).toEqual({ error: 'busy' })
+    expect(await client.sendUiAction({ type: 'undo' })).toEqual({ error: 'busy' })
+    expect(mockEmitWithAck.mock.calls).toEqual([
+      ['chat_message', { message_id: 'm1', text: 'hello' }],
+      ['ui_action', { type: 'undo' }],
+    ])
+  })
+
+  it('returns an error when the server does not answer, and sends nothing while offline', async () => {
+    mockEmitWithAck.mockRejectedValue(new Error('operation has timed out'))
+    expect((await client.sendUiAction({ type: 'undo' })).error).toMatch(/did not answer/)
+    mockEmitWithAck.mockClear()
+    connection.connected = false
+    expect((await client.sendUiAction({ type: 'undo' })).error).toMatch(/did not answer/)
+    connection.connected = true
+    expect(mockEmitWithAck).not.toHaveBeenCalled()
+  })
+
   it.each([
+    ['workspace_opened', 'onWorkspaceOpened'],
     ['chat_event', 'onChatEvent'],
     ['export_ready', 'onExportReady'],
     ['workspace_state_patch', 'onWorkspacePatch'],

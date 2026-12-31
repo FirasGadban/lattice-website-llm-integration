@@ -1,5 +1,6 @@
 """Agent loop: lets any OpenAI-compatible model use the MCP tools."""
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,6 +9,8 @@ from typing import Any
 import openai
 from dotenv import load_dotenv
 from mcp import Client
+
+from lattice_ai.workspace import HISTORY_LIMIT
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env.local"
 MAX_ROUNDS = 10
@@ -61,11 +64,17 @@ class LLMConfig:
         api_key = os.environ.get("LLM_API_KEY")
         if not api_key:
             raise LLMError(f"LLM_API_KEY is not set. Add it to {ENV_FILE.name}. Use 'none' for a local server.")
+        try:
+            timeout = float(os.environ.get("LLM_TIMEOUT", "60"))
+        except ValueError:
+            timeout = 0
+        if not 0 < timeout < math.inf:
+            raise LLMError("LLM_TIMEOUT must be a number of seconds above 0.")
         return cls(
             base_url=os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
             model=os.environ.get("LLM_MODEL", "nvidia/nemotron-3.5-lightning:free"),
             api_key=api_key,
-            timeout=float(os.environ.get("LLM_TIMEOUT", "60")),
+            timeout=timeout,
         )
 
 
@@ -84,6 +93,8 @@ async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, An
     """
     system = {"role": "system", "content": await _system_prompt(client)}
     tools = await _openai_tools(client)
+    if history:
+        text = await _user_changes(client) + text
     messages = [*_recent(history), {"role": "user", "content": text}]
     async with openai.AsyncOpenAI(
         base_url=config.base_url, api_key=config.api_key, timeout=config.timeout, max_retries=MAX_RETRIES
@@ -94,14 +105,20 @@ async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, An
             answer = await _ask(llm, config, [system, *messages], tools, tool_choice)
             if not answer.tool_calls:
                 answer.content = answer.content or NO_REPLY
-            messages.append(answer.model_dump(exclude_none=True))
-            if not answer.tool_calls:
-                return Turn(answer.content, messages)
-            for call in answer.tool_calls:
-                result = await _run_tool(client, call.function.name, call.function.arguments)
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            message = _encodable(answer.model_dump(exclude_none=True))
+            messages.append(message)
+            if not message.get("tool_calls"):
+                return Turn(message["content"], messages)
+            for call in message["tool_calls"]:
+                result = await _run_tool(client, call["function"]["name"], call["function"]["arguments"])
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
     messages.append({"role": "assistant", "content": OUT_OF_ROUNDS})
     return Turn(OUT_OF_ROUNDS, messages)
+
+
+def _encodable(message: Any) -> Any:
+    """Replace half emojis, which some models send. They can be neither stored nor sent."""
+    return json.loads(json.dumps(message, ensure_ascii=False).encode(errors="replace"))
 
 
 def _recent(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -115,6 +132,23 @@ async def _system_prompt(client: Client) -> str:
     state = await client.call_tool("get_state", {})
     history = await client.call_tool("get_history", {})
     return SYSTEM_PROMPT.format(state=_text(state), history=_text(history) or "none")
+
+
+async def _user_changes(client: Client) -> str:
+    """Return a note with the current settings that the user set after the model did, or nothing.
+
+    Models trust the conversation more than the system prompt, so they would go on with their own older values.
+    """
+    names: set[str] = set()
+    for action in (await client.call_tool("get_history", {"limit": HISTORY_LIMIT})).structured_content["result"]:
+        if action["source"] == "ui":
+            names.update(action["changes"])
+        else:
+            names.difference_update(action["changes"])
+    state = (await client.call_tool("get_state", {})).structured_content
+    current = state["lattice"] | state["lattice"]["tile"] | state["viewer"]
+    changes = {name: value for name, value in current.items() if name in names}
+    return f"(On the page I have set: {json.dumps(changes)})\n" if changes else ""
 
 
 async def _openai_tools(client: Client) -> list[dict[str, Any]]:
@@ -147,7 +181,7 @@ def _limits_as_text(schema: Any) -> Any:
 async def _run_tool(client: Client, name: str, arguments: str) -> str:
     """Run one tool call and return the text for the model. Errors are text too, so the model can correct itself."""
     try:
-        parsed = json.loads(arguments or "{}")
+        parsed = _encodable(json.loads(arguments or "{}"))
     except json.JSONDecodeError as error:
         return f"Error: the arguments are not valid JSON ({error})."
     if not isinstance(parsed, dict):
@@ -174,7 +208,7 @@ async def _ask(llm: openai.AsyncOpenAI, config: LLMConfig, messages: list, tools
     except openai.APITimeoutError as error:
         raise LLMError(f"The model did not answer within {config.timeout:g} seconds.") from error
     except openai.APIConnectionError as error:
-        raise LLMError(f"Cannot reach the model server at {config.base_url}.") from error
+        raise LLMError("Cannot reach the model server. Check LLM_BASE_URL.") from error
     except openai.APIStatusError as error:
         raise LLMError(f"The model server returned error {error.status_code} for model {config.model}.") from error
     if not getattr(completion, "choices", None):

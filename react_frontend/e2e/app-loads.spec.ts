@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openManualPage } from './manual-page';
 
 test('home page loads with no console errors', async ({ page }) => {
   const errors: string[] = [];
@@ -20,7 +21,7 @@ test('tool page loads with no console errors', async ({ page }) => {
     if (msg.type() === 'error') errors.push(msg.text());
   });
 
-  await page.goto('/tool');
+  await openManualPage(page);
   await expect(page.getByRole('button', { name: 'Make Lattice' })).toBeVisible();
 
   expect(errors, `Console/page errors on tool page: ${errors.join('; ')}`).toEqual([]);

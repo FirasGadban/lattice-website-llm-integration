@@ -69,5 +69,8 @@ gershon/data/
 
 # Local secrets: the LLM API key
 .env.local
+
+# Stored chats and their settings
+llm_data/
 .claude/
 docs/superpowers/plans/

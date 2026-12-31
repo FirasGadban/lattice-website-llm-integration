@@ -1,14 +1,15 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { test, expect } from '@playwright/test';
+import { openManualPage } from './manual-page';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IGS_FIXTURE = path.resolve(__dirname, '../../samples/igs/ExtrudeSrf.igs');
 
 test('upload, calculate, and export a real lattice end to end', async ({ page }) => {
-  await page.goto('/tool');
+  await openManualPage(page);
 
-  await page.locator('input[type="file"]').setInputFiles(IGS_FIXTURE);
+  await page.getByRole('button', { name: 'Load one surface as IGES file' }).locator('input').setInputFiles(IGS_FIXTURE);
 
   const exportButton = page.getByRole('button', { name: 'Export Lattice' });
   await expect(exportButton).toBeDisabled();

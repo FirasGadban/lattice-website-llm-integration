@@ -9,12 +9,18 @@ const BASE_URL = import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_BACKEN
  * Sends a .igs file to the server and returns the converted OBJ content
  * as a plain base64 string (no gzip wrapper).
  *
- * Expected server response: JSON { obj_b64: string }
+ * With a workspace ID, the file is an upload that the chat may use. The server
+ * can then answer with a surface ID too.
+ *
+ * Expected server response: JSON { obj_b64: string, surface_id?: string }
  */
-export async function convertIgsToObj(file: File, tolerance: number = TESSELLATION_TOLERANCE.default): Promise<string> {
+export async function convertIgsToObj(
+  file: File, tolerance: number = TESSELLATION_TOLERANCE.default, workspaceId?: string,
+): Promise<{ objB64: string; surfaceId?: string }> {
   const form = new FormData();
   form.append('file', file);
   form.append('tolerance', String(tolerance));
+  if (workspaceId) form.append('workspace_id', workspaceId);
   const response = await fetch(`${BASE_URL}/convert_igs_to_obj`, {
     method: 'POST',
     body: form,
@@ -32,7 +38,7 @@ export async function convertIgsToObj(file: File, tolerance: number = TESSELLATI
     throw new Error(message ?? `IGS conversion failed: ${response.status} ${response.statusText} ${response.body}`);
   }
   const data = await response.json();
-  return data.obj_b64 as string;
+  return { objB64: data.obj_b64, surfaceId: data.surface_id };
 }
 
 /**

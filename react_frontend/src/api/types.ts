@@ -1,5 +1,6 @@
 import type { CalcMode, TileType } from "../calculation_params";
 import type { ShadingMode, TileSizeField } from "../lib/parameters";
+import type { ChatTurn } from "../lib/chat";
 
 export interface CalculateArgs {
   tileType: TileType;
@@ -116,11 +117,33 @@ export type UpdatePayload =
 
 // ─── chat events (docs/llm_mcp_architecture.md, section 5.3) ─────────────────
 
+/** The server's answer to a request. `error` can be shown to the user. */
+export interface Ack {
+  error?: string;
+}
+
+export interface UiActionPayload {
+  type: 'set_fields' | 'undo' | 'redo';
+  changes?: WorkspaceChanges;
+}
+
+export type WorkspaceOpenedPayload =
+  | { chat_on: false }
+  | {
+      chat_on: true;
+      workspace_id: string;
+      settings: WorkspaceChanges;
+      conversation_id: string | null;
+      turns: ChatTurn[];
+    };
+
 export interface ChatMessagePayload {
   /** Absent in the first message: the server then starts a new conversation. */
   conversation_id?: string;
   message_id: string;
   text: string;
+  /** All the settings that the page shows. WorkspaceSync adds them. */
+  settings?: WorkspaceChanges;
 }
 
 export interface ChatChange {

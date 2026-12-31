@@ -67,6 +67,8 @@ event for the socket events, HTTP 400 for the conversion endpoint).
 
 ## Socket.IO Events
 
+The chat events are described in [the chat design](llm_mcp_architecture.md#53-socketio-events).
+
 ### Client → Server
 
 #### `calculate`

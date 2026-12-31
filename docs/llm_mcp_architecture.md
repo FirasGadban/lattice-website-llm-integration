@@ -289,7 +289,7 @@ A short list works better for small local models, so one tool sets all geometry 
 | `lattice://samples` | Built-in surfaces and the modes they work in |
 | `lattice://workspace` | Same as `get_workspace` |
 
-Models do not read resources by themselves. The agent reads the first and third and puts them in the system prompt at the start of each turn.
+Models do not read resources by themselves. The agent reads the first and third and puts them in the system prompt at the start of each turn. It also writes what the user set on the page after the model next to the new message, because models trust the conversation more than the system prompt.
 
 ### 5.3 Socket.IO events
 
@@ -297,12 +297,12 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 
 | Direction | Event | Payload |
 | :--- | :--- | :--- |
-| → server | `workspace_open` | `{workspace_id?}`; acknowledged with `{workspace_id, state, conversations}` |
-| → server | `ui_action` | `{type, changes}`; acknowledged with `{state_version, build_blockers}` or an error |
-| → server | `chat_message` | `{conversation_id?, message_id, text}`; no `conversation_id` starts a new chat |
+| → server | `workspace_open` | `{workspace_id?}`, sent on every connect; answered with `workspace_opened` |
+| → server | `ui_action` | `{type, changes?}`; acknowledged with `{}` or `{error}` |
+| → server | `chat_message` | `{conversation_id?, message_id, text, settings}`; acknowledged with `{}` or `{error}`. No `conversation_id` starts a new chat |
 | → server | `chat_cancel` | `{conversation_id}` |
-| → server | `chat_history` | `{conversation_id, before?}`; acknowledged with one page of messages |
-| → browser | `workspace_state_patch` | `{state_version, action_id, source, changes, build, build_blockers}` |
+| → browser | `workspace_opened` | `{chat_on: false}`, or `{chat_on: true, workspace_id, settings, conversation_id, turns}` |
+| → browser | `workspace_state_patch` | `{changes}` |
 | → browser | `surface_loaded` | `{slot, surface_id, name, igs_b64}` |
 | → browser | `chat_event` | `{conversation_id, message_id, type, ...}` with type `status`, `action`, `delta`, `done` or `error` |
 | → browser | `export_ready` | `{download_token, file_type, is_current}` |
@@ -311,7 +311,7 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 
 | Type | Fields | Notes |
 | :--- | :--- | :--- |
-| `status` | `state`: `thinking` or `building` | Sent as soon as a message arrives. The browser learns the ID of a new conversation from it, and can only cancel after that. |
+| `status` | `state`: `thinking` (`building` comes with the engine tools) | Sent as soon as a message arrives. The browser learns the ID of a new conversation from it, and can only cancel after that. |
 | `action` | `action_id`, `changes`: list of `{field, from, to}` | Field names from `Workspace.values()` |
 | `delta` | `text` | Optional: a piece of the reply |
 | `done` | `text`, `cancelled?` | The whole reply. After `chat_cancel`, `cancelled` is true and `text` may be empty. |
@@ -321,12 +321,12 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 
 `workspace_state_patch` and `surface_loaded`, as the browser code expects them:
 
-- `changes` maps each changed setting to its new value, as `Workspace.change()` returns it. The browser ignores the other fields of the patch for now.
+- `changes` maps each changed setting to its new value, without the sizes of other tiles. The server sends it after each change by the model, and after undo and redo.
 - A patch with `surfaces` clears every loaded surface. Afterwards, the server sends one `surface_loaded` for each surface in the list, including those that stay. This also applies to undo, redo and reset.
 - `slot` is 0 or 1. `name` is the file name, ending in `.igs`.
-- The server sends no patch for `set_fields` and `set_surfaces`, because the browser already has those values.
+- The server sends no patch for `set_fields`, because the browser already has those values.
 
-`ui_action` types are `set_fields`, `set_surfaces`, `clear_surfaces`, `reset`, `undo` and `redo`. A repeated `message_id` is ignored, so a reconnect cannot run the same request twice.
+`ui_action` types are `set_fields`, `undo` and `redo`. The browser sends `set_fields` when the user pauses or releases a slider. `settings` in `chat_message` holds every setting on the page, so the model always works on what the user sees. A workspace runs one message at a time. The browser code that keeps both sides the same is `react_frontend/src/api/workspace.ts`.
 
 ### 5.4 Agent loop
 
@@ -371,7 +371,7 @@ Paths are never accepted from the browser or the model, only IDs. Identical uplo
 | Uploaded surfaces | `llm_data/surfaces/<workspace>/` | Same |
 | Built files | `last_results/<token>/`, unchanged | Until disconnect or the next build |
 
-`llm_data/` must be added to `.gitignore`.
+Git ignores `llm_data/`.
 
 ---
 

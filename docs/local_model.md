@@ -81,9 +81,18 @@ Then these commands use the local model:
 
 | Command | What it does |
 | --- | --- |
+| `python main.py` | The website, with the chat on the tool page |
 | `python -m lattice_ai.chat` | A chat in the terminal |
 | `python -m lattice_ai.check` | Scores 34 normal requests |
 | `python -m lattice_ai.check_hard` | Scores 22 hard requests that need many tool calls |
+
+To test the website's chat with the model, without the browser or the DLL:
+
+```powershell
+$env:LLM_LIVE = "1"; python -m pytest tests/test_lattice_ai_web.py --noconftest -v
+```
+
+With `python main.py` and `npm run dev` running, `npx playwright test chat` in `react_frontend` does the same in a browser.
 
 Both checks send four requests at once, so start the server with `-c 65536` for them.
 
