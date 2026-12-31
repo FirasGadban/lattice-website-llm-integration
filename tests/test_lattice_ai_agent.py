@@ -78,6 +78,12 @@ def test_tool_call_changes_the_state_and_the_model_sees_the_result(model):
     assert json.loads(model.requests[1]["messages"][-1]["content"])["changed"] == {"nt2": 4}
 
 
+def test_half_an_emoji_in_an_answer_is_replaced(model):
+    model.answers = [says("Done \ud83d") | {"reasoning": "\ud83d"}]
+    turn = send(model)
+    assert (turn.reply, turn.history[-1]["reasoning"]) == ("Done ?", "?")
+
+
 def test_text_answer_changes_nothing(model):
     workspace = Workspace()
     model.answers = [says("Me too.")]
@@ -246,6 +252,9 @@ def test_config_hides_the_key_and_requires_it(monkeypatch, tmp_path):
     monkeypatch.setattr("lattice_ai.agent.ENV_FILE", tmp_path / ".env.local")
     monkeypatch.setenv("LLM_API_KEY", "secret-key")
     assert "secret-key" not in repr(LLMConfig.from_env())
+    monkeypatch.setenv("LLM_TIMEOUT", "60s")
+    with pytest.raises(LLMError, match="LLM_TIMEOUT"):
+        LLMConfig.from_env()
     monkeypatch.delenv("LLM_API_KEY")
     with pytest.raises(LLMError, match="LLM_API_KEY"):
         LLMConfig.from_env()

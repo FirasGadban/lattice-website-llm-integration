@@ -61,11 +61,15 @@ class LLMConfig:
         api_key = os.environ.get("LLM_API_KEY")
         if not api_key:
             raise LLMError(f"LLM_API_KEY is not set. Add it to {ENV_FILE.name}. Use 'none' for a local server.")
+        try:
+            timeout = float(os.environ.get("LLM_TIMEOUT", "60"))
+        except ValueError:
+            raise LLMError("LLM_TIMEOUT must be a number of seconds.") from None
         return cls(
             base_url=os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
             model=os.environ.get("LLM_MODEL", "nvidia/nemotron-3.5-lightning:free"),
             api_key=api_key,
-            timeout=float(os.environ.get("LLM_TIMEOUT", "60")),
+            timeout=timeout,
         )
 
 
@@ -96,14 +100,20 @@ async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, An
             answer = await _ask(llm, config, [system, *messages], tools, tool_choice)
             if not answer.tool_calls:
                 answer.content = answer.content or NO_REPLY
-            messages.append(answer.model_dump(exclude_none=True))
+            message = _encodable(answer.model_dump(exclude_none=True))
+            messages.append(message)
             if not answer.tool_calls:
-                return Turn(answer.content, messages)
+                return Turn(message["content"], messages)
             for call in answer.tool_calls:
                 result = await _run_tool(client, call.function.name, call.function.arguments)
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
     messages.append({"role": "assistant", "content": OUT_OF_ROUNDS})
     return Turn(OUT_OF_ROUNDS, messages)
+
+
+def _encodable(message: dict[str, Any]) -> dict[str, Any]:
+    """Replace half emojis, which some models send. They can be neither stored nor sent."""
+    return json.loads(json.dumps(message, ensure_ascii=False).encode(errors="replace"))
 
 
 def _recent(history: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -13,7 +13,7 @@ from flask_socketio import SocketIO
 from test_lattice_ai_agent import calls, config_for, model, says  # noqa: F401 (model is a fixture)
 
 from lattice_ai.agent import LLMConfig
-from lattice_ai.web import register_chat
+from lattice_ai.web import MAX_MESSAGE_LENGTH, MAX_RUNNING, register_chat
 from lattice_ai.workspace import Workspace
 
 DEFAULTS = Workspace().values() | {"surfaces": []}
@@ -169,6 +169,28 @@ def test_one_turn_runs_at_a_time_and_a_repeated_message_runs_once(open_tab, mode
     assert len(model.requests) == 1
 
 
+def test_the_whole_site_runs_a_few_turns_at_a_time(open_tab, model):  # noqa: F811
+    release = threading.Event()
+    model.answers = [lambda: release.wait(10) and says("Done.")]
+    tabs = [open_tab() for _ in range(MAX_RUNNING + 1)]
+    answers = [tab.say("hi") for tab in tabs]
+    assert answers[:-1] == [{}] * MAX_RUNNING
+    assert "busy with other visitors" in answers[-1]["error"]
+    release.set()
+    for tab in tabs[:-1]:
+        tab.ended()
+    assert tabs[-1].say("hi", message_id="m2") == {}
+    assert tabs[-1].ended()["text"] == "Done."
+
+
+def test_a_message_longer_than_the_message_box_allows_is_refused(open_tab, model):  # noqa: F811
+    model.answers = [says("Long.")]
+    tab = open_tab()
+    assert "text" in tab.say("a" * (MAX_MESSAGE_LENGTH + 1))["error"]
+    assert tab.say("a" * MAX_MESSAGE_LENGTH) == {}
+    tab.ended()
+
+
 def test_cancel_stops_the_turn_and_keeps_what_was_done(open_tab, model):  # noqa: F811
     release = threading.Event()
     model.answers = [calls("set_parameters", {"changes": {"nt2": 4}}), lambda: release.wait(10) and says("Late.")]
@@ -203,8 +225,10 @@ def test_a_model_failure_reaches_the_user_and_the_next_message_works(open_tab, m
     error = tab.ended()
     assert (error["type"], "limiting requests" in error["message"]) == ("error", True)
     model.answers = [says("Hello.")]
-    tab.say("hi", error["conversation_id"], "m2")
+    tab.say("try again", error["conversation_id"], "m2")
     assert tab.ended(count=2)["text"] == "Hello."
+    _, first, note, second = model.requests[-1]["messages"]
+    assert (first["content"], "did not finish" in note["content"], second["content"]) == ("hi", True, "try again")
 
 
 @pytest.mark.parametrize("restarted", [False, True])
@@ -246,9 +270,14 @@ def test_a_restart_during_a_turn_marks_it_as_failed(open_tab, model):  # noqa: F
     model.answers = [lambda: release.wait(10) and says("Done.")]
     tab = open_tab()
     tab.say("hi")
-    turn = open_tab(tab.id, restarted=True).opened["turns"][0]
+    again = open_tab(tab.id, restarted=True)
+    turn = again.opened["turns"][0]
     release.set()
     assert (turn["status"], "restarted" in turn["error"]) == ("failed", True)
+    model.answers = [says("Hello.")]
+    again.say("try again", again.opened["conversation_id"], "m2")
+    again.ended()
+    assert "hi" in [message["content"] for message in model.requests[-1]["messages"]]
 
 
 def test_a_new_conversation_clears_the_messages_and_keeps_the_settings(open_tab, model):  # noqa: F811
@@ -294,6 +323,15 @@ def test_a_chat_is_deleted_a_week_after_its_last_use(open_tab, model, tmp_path):
     assert open_tab(tab.id, restarted=True).id != tab.id
     with sqlite3.connect(tmp_path / "llm_data" / "lattice.db") as db:
         assert db.execute("SELECT count(*) FROM chats").fetchone() == (0,)
+
+
+def test_opening_a_chat_counts_as_use(open_tab, tmp_path):
+    tab = open_tab()
+    tab.edit(nt2=4)
+    for _ in range(2):
+        with sqlite3.connect(tmp_path / "llm_data" / "lattice.db") as db:
+            db.execute("UPDATE chats SET used_at = used_at - 5 * 24 * 3600")
+        assert open_tab(tab.id, restarted=True).id == tab.id
 
 
 def test_a_stored_chat_that_cannot_be_read_counts_as_missing(open_tab, tmp_path):

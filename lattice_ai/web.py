@@ -11,7 +11,7 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Lock, Thread
+from threading import BoundedSemaphore, Lock, Thread
 from typing import Annotated, Any, Literal
 from weakref import WeakValueDictionary
 
@@ -27,11 +27,15 @@ from lattice_ai.surface_tools import MODES
 from lattice_ai.workspace import Action, Snapshot, Workspace
 
 KEEP_SECONDS = 7 * 24 * 3600
+MAX_MESSAGE_LENGTH = 2000  # the message box in ChatPanel.tsx has the same limit
+MAX_RUNNING = 4
 CREATE_TABLE = "CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, data TEXT NOT NULL, used_at REAL NOT NULL)"
 BUSY = "The assistant is still working on your last message."
+SITE_BUSY = "The assistant is busy with other visitors. Try again in a minute."
 NOT_OPEN = "The chat is not connected. Reload the page."
 INTERRUPTED = "The server restarted during this request. Some of the changes may already be applied."
 FAILED = "Something went wrong during this request. Some of the changes may already be applied."
+UNFINISHED = "I did not finish this request. Some of the changes may already be applied."
 
 logger = logging.getLogger("lattice")
 
@@ -67,7 +71,7 @@ class ChatMessage(BaseModel):
 
     conversation_id: str | None = None
     message_id: Annotated[str, Field(min_length=1, max_length=100)]
-    text: Annotated[str, Field(min_length=1)]
+    text: Annotated[str, Field(min_length=1, max_length=MAX_MESSAGE_LENGTH)]
     settings: Edit
 
 
@@ -127,7 +131,7 @@ class ChatStore:
         try:
             with closing(self._connect()) as db, db:
                 db.execute("REPLACE INTO chats VALUES (?, ?, ?)", (chat.id, record.model_dump_json(), time.time()))
-        except (OSError, sqlite3.Error) as error:
+        except (OSError, sqlite3.Error, ValueError) as error:
             logger.error("[CHAT] could not store a chat: %s", type(error).__name__)
 
     def _load(self, chat_id: str | None) -> Chat | None:
@@ -143,6 +147,7 @@ class ChatStore:
             return None
         if record.turns and record.turns[-1]["status"] == "thinking":
             record.turns[-1] |= {"status": "failed", "error": INTERRUPTED}
+            record.history += _unfinished(record.turns[-1])
         workspace = Workspace.restore(record.workspace)
         return Chat(chat_id, workspace, record.conversation_id, record.history, record.turns)
 
@@ -194,6 +199,8 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
         store.save(chat)
 
     store = ChatStore(database, on_change)
+    # shortcut: one limit for all visitors, add one per visitor if somebody takes all the places
+    places = BoundedSemaphore(MAX_RUNNING)
 
     @on("workspace_open", OpenRequest)
     def open_workspace(request: OpenRequest) -> None:
@@ -203,6 +210,8 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
         chat = session["chat"] = store.open(request.workspace_id)
         with chat.workspace.lock:  # a running turn waits, so no event can overtake this answer
             join_room(chat.id)
+            if chat.id == request.workspace_id:
+                store.save(chat)  # opening counts as use
             emit("workspace_opened", {
                 "chat_on": True, "workspace_id": chat.id, "settings": chat.workspace.values(),
                 "conversation_id": chat.conversation_id, "turns": chat.turns,
@@ -226,6 +235,8 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
             if chat.running:
                 raise ChangeRefused(BUSY)
             _store_edit(chat.workspace, message.settings)
+            if not places.acquire(blocking=False):
+                raise ChangeRefused(SITE_BUSY)
             if not message.conversation_id or message.conversation_id != chat.conversation_id:
                 chat.conversation_id, chat.history, chat.turns = secrets.token_urlsafe(12), [], []
             chat.turns.append({
@@ -248,7 +259,7 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
 
     def run(chat: Chat, task: asyncio.Task) -> None:
         """Run one turn in this thread and send its end to the browser."""
-        loop, started, history = task.get_loop(), time.monotonic(), chat.history
+        loop, started, history = task.get_loop(), time.monotonic(), chat.history + _unfinished(chat.turns[-1])
         try:
             turn = loop.run_until_complete(task)
             history, end = turn.history, {"status": "done", "reply": turn.reply}
@@ -258,6 +269,7 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
             else:
                 end = {"status": "failed", "error": str(error) if isinstance(error, LLMError) else FAILED}
                 logger.error("[CHAT] a turn failed: %s", type(error).__name__)
+        places.release()
         with chat.workspace.lock:
             chat.running = chat.workspace.user_fields = None
             loop.close()
@@ -276,6 +288,11 @@ def _open_chat() -> Chat:
     if chat := session.get("chat"):
         return chat
     raise ChangeRefused(NOT_OPEN)
+
+
+def _unfinished(turn: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return what the model remembers of a turn that did not end, so that "try again" has a meaning."""
+    return [{"role": "user", "content": turn["ask"]}, {"role": "assistant", "content": UNFINISHED}]
 
 
 def _store_edit(workspace: Workspace, edit: Edit) -> None:
