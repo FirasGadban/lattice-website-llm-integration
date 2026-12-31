@@ -101,10 +101,12 @@ class PretendEngine:
         self.used.append("build")
         return 1000
 
-    def export(self, file_type: FileType) -> str:
+    async def export(self, file_type: FileType, state: LatticeState) -> tuple[str, bool] | None:
         """Record an export."""
+        if self.built is None:
+            return None
         self.used.append(file_type)
-        return f"lattice.{file_type}"
+        return f"lattice.{file_type}", self.built == state
 
 
 @dataclass(frozen=True)

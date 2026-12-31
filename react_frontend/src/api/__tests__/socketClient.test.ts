@@ -6,6 +6,7 @@ import type { MockInstance } from 'vitest'
 const mockOn  = vi.fn()
 const mockOff = vi.fn()
 const mockEmit = vi.fn()
+const mockListeners = vi.fn()
 const mockEmitWithAck = vi.fn()
 const connection = vi.hoisted(() => ({ connected: true }))
 
@@ -14,6 +15,7 @@ vi.mock('socket.io-client', () => ({
     on:         mockOn,
     off:        mockOff,
     emit:       mockEmit,
+    listeners:  mockListeners,
     timeout:    () => ({ emitWithAck: mockEmitWithAck }),
     get connected() { return connection.connected },
     disconnect: vi.fn(),
@@ -287,6 +289,24 @@ describe('LatticeSocketClient', () => {
     const unsubscribe = client[method](handler)
     getHandler(event)({ sample: true })
     expect(handler).toHaveBeenCalledWith({ sample: true })
+    unsubscribe()
+    expect(mockOff).toHaveBeenCalledWith(event, handler)
+  })
+
+  it.each([
+    ['build_request', 'onBuildRequest'],
+    ['export_request', 'onExportRequest'],
+  ] as const)('answers "%s" itself only while no page listens', (event, method) => {
+    const answer = vi.fn()
+    mockListeners.mockReturnValue([1])
+    getHandler(event)(answer)
+    expect(answer).toHaveBeenCalledWith(null)
+    const handler = vi.fn()
+    const unsubscribe = client[method](handler)
+    mockListeners.mockReturnValue([1, 2])
+    getHandler(event)(answer)
+    expect(answer).toHaveBeenCalledOnce()
+    expect(mockOn).toHaveBeenCalledWith(event, handler)
     unsubscribe()
     expect(mockOff).toHaveBeenCalledWith(event, handler)
   })

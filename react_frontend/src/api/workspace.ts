@@ -2,13 +2,15 @@ import type { LatticeSocketClient } from './socketClient'
 import type { Ack, ChatMessagePayload, UiActionPayload, WorkspaceChanges, WorkspaceOpenedPayload } from './types'
 import { TILE_DEFS } from '../calculation_params'
 
+/** Where the tab keeps its workspace ID, which works like a password: keep it out of URLs and logs. */
 const STORAGE_KEY = 'lattice-workspace'
 const QUIET_MS = 300
 
 /** The part of the socket client that the chat uses, so a fake can stand in for it. */
 export type WorkspaceTransport = Pick<LatticeSocketClient,
   | 'connected' | 'openWorkspace' | 'sendUiAction' | 'sendChatMessage' | 'cancelChat' | 'onConnect' | 'onWorkspaceOpened'
-  | 'onChatEvent' | 'onExportReady' | 'onWorkspacePatch' | 'onSurfaceLoaded'>
+  | 'onChatEvent' | 'onExportReady' | 'onWorkspacePatch' | 'onSurfaceLoaded'
+  | 'onBuildRequest' | 'onExportRequest'>
 
 type Settings = Record<string, unknown>
 
@@ -67,11 +69,6 @@ export class WorkspaceSync {
     }
   }
 
-  /** The ID for uploads. It works like a password: keep it out of URLs and logs. */
-  get workspaceId(): string | undefined {
-    return this.isOpen ? sessionStorage.getItem(STORAGE_KEY) ?? undefined : undefined
-  }
-
   /** Report all the settings that the page shows. They are sent when the user pauses or releases the slider. */
   setPage(settings: WorkspaceChanges): void {
     // A half-typed color would make the server refuse the other settings too, so the last whole one stays.
@@ -112,6 +109,8 @@ export class WorkspaceSync {
   onChatEvent: WorkspaceTransport['onChatEvent'] = handler => this.transport.onChatEvent(handler)
   onExportReady: WorkspaceTransport['onExportReady'] = handler => this.transport.onExportReady(handler)
   onSurfaceLoaded: WorkspaceTransport['onSurfaceLoaded'] = handler => this.transport.onSurfaceLoaded(handler)
+  onBuildRequest: WorkspaceTransport['onBuildRequest'] = handler => this.transport.onBuildRequest(handler)
+  onExportRequest: WorkspaceTransport['onExportRequest'] = handler => this.transport.onExportRequest(handler)
   onWorkspaceOpened: WorkspaceTransport['onWorkspaceOpened'] = handler => this.transport.onWorkspaceOpened(handler)
 
   private handleOpened(answer: WorkspaceOpenedPayload): void {
@@ -130,8 +129,11 @@ export class WorkspaceSync {
     const isUnsent = (name: string) => name in this.page && !isSame(this.page[name], synced[name])
     // A size has no meaning without its tile, so with an unsent one the page also keeps its tile and all the sizes.
     const keepsTile = TILE_FIELDS.some(isUnsent) && this.page.tile_type !== (changes.tile_type ?? synced.tile_type)
+    const isNew = (name: string, value: unknown) => !isUnsent(name) && !isSame(this.page[name], value)
+    // The page drops its files when the mode changes, so then the same surfaces have to load again.
+    const reloads = changes.calc_mode !== undefined && isNew('calc_mode', changes.calc_mode)
     const news = Object.fromEntries(Object.entries(changes).filter(([name, value]) =>
-      !(keepsTile && TILE_FIELDS.includes(name)) && !isUnsent(name) && !isSame(this.page[name], value)))
+      !(keepsTile && TILE_FIELDS.includes(name)) && (isNew(name, value) || (reloads && name === 'surfaces' && !isUnsent(name)))))
     this.synced = withoutOtherSizes({ ...synced, ...changes })
     this.sendSoon()
     if (Object.keys(news).length === 0) return

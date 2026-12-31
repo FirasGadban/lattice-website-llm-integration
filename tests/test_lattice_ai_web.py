@@ -2,6 +2,7 @@
 
 The last test asks the real model from .env.local. It runs only when LLM_LIVE is set.
 """
+import base64
 import os
 import sqlite3
 import threading
@@ -10,9 +11,11 @@ import time
 import pytest
 from flask import Flask
 from flask_socketio import SocketIO
+from socketio import packet
 from test_lattice_ai_agent import calls, config_for, model, says  # noqa: F401 (model is a fixture)
 
 from lattice_ai.agent import LLMConfig
+from lattice_ai.engine import SURFACES
 from lattice_ai.web import MAX_MESSAGE_LENGTH, MAX_RUNNING, register_chat
 from lattice_ai.workspace import Workspace
 
@@ -26,6 +29,7 @@ class Tab:
         self.site, self.client = site, site.test_client(site.app)
         self.timeout = timeout
         self.seen = []
+        self.answered = 0
         self.emit("workspace_open", {"workspace_id": workspace_id})
         self.opened = self.wait_for("workspace_opened")
         self.id = self.opened.get("workspace_id")
@@ -43,7 +47,7 @@ class Tab:
             "settings": self.settings() | changes})
 
     def events(self, name, event_type=None):
-        self.seen += [(message["name"], message["args"][0]) for message in self.client.get_received()]
+        self.seen += [(message["name"], (message["args"] or [{}])[0]) for message in self.client.get_received()]
         return [data for seen, data in self.seen if seen == name and event_type in (None, data.get("type"))]
 
     def wait_for(self, name, *event_types, count=1):
@@ -55,6 +59,13 @@ class Tab:
                 return found[count - 1]
             time.sleep(0.01)
         raise AssertionError(f"{name} {event_types} did not arrive. Received: {self.seen}")
+
+    def answer(self, request, answer, count=1):
+        """Answer the server's `count`th build_request or export_request, as the page does."""
+        self.wait_for(request, count=count)
+        self.answered += 1  # the test client hides the ID of a request, but they count up from 1
+        ack = packet.Packet(packet.ACK, data=[answer], id=self.answered)
+        self.site.server._handle_eio_message(self.client.eio_sid, ack.encode())
 
     def ended(self, count=1):
         return self.wait_for("chat_event", "done", "error", count=count)
@@ -353,6 +364,127 @@ def test_nothing_private_reaches_the_log(open_tab, model, caplog):  # noqa: F811
     ours = "".join(record.getMessage() for record in caplog.records if record.name == "lattice")
     assert "a turn failed" in ours
     assert not [word for word in ("my secret plan", tab.id, "secret-key") if word in ours]
+
+
+def tool_results(model):  # noqa: F811
+    """Return what the tools told the model, as text."""
+    return [message["content"] for message in model.requests[-1]["messages"] if message["role"] == "tool"]
+
+
+def test_the_page_builds_and_the_chat_waits_for_the_end(open_tab, model):  # noqa: F811
+    model.answers = [calls("build_lattice", {}), says("It is built.")]
+    tab = open_tab()
+    tab.say("build it")
+    tab.wait_for("build_request")
+    assert len(model.requests) == 1
+    tab.answer("build_request", {"status": "done"})
+    assert tab.ended()["text"] == "It is built."
+    assert [event.get("state") for event in tab.events("chat_event")] == ["thinking", "building", "thinking", None]
+    assert '"status":"done"' in tool_results(model)[0]
+
+
+@pytest.mark.parametrize(("answer", "status", "message"), [
+    ({"status": "rejected", "message": "Please upload a 3D file first"}, "rejected", "Please upload a 3D file first"),
+    ({"status": "failed", "message": "It broke."}, "failed", "It broke."),
+    ({"status": "failed", "message": "First input file is not holding a surface."}, "failed", "several shapes"),
+    ({"status": "great"}, "", "did not answer"),
+    (None, "", "did not answer"),
+])
+def test_the_model_hears_why_there_is_no_lattice(open_tab, model, answer, status, message):  # noqa: F811
+    model.answers = [calls("build_lattice", {}), says("Sorry.")]
+    tab = open_tab()
+    tab.say("build it")
+    tab.answer("build_request", answer)
+    tab.ended()
+    assert status in tool_results(model)[0] and message in tool_results(model)[0]
+
+
+def test_the_chat_does_not_build_unsafe_settings(open_tab, model):  # noqa: F811
+    model.answers = [calls("build_lattice", {}), says("That is too thick.")]
+    tab = open_tab()
+    tab.say("build it", end_arm_size=0.5, g1=2.5)
+    tab.ended()
+    assert "rejected" in tool_results(model)[0] and tab.events("build_request") == []
+
+
+def test_the_chat_goes_on_when_the_page_closes_during_a_build(open_tab, model):  # noqa: F811
+    model.answers = [calls("build_lattice", {}), says("The page was closed.")]
+    tab = open_tab()
+    tab.say("build it")
+    tab.wait_for("build_request")
+    other = open_tab(tab.id)
+    tab.client.disconnect()
+    assert other.ended()["text"] == "The page was closed."
+    assert other.events("chat_event")[0]["state"] == "thinking"  # not "building" until the model has answered
+    assert "did not answer" in tool_results(model)[0]
+
+
+def test_stop_ends_the_wait_for_a_build_and_the_next_message_can_build(open_tab, model):  # noqa: F811
+    model.answers = [calls("build_lattice", {}), says("Never said.")]
+    tab = open_tab()
+    tab.say("build it")
+    tab.wait_for("build_request")
+    conversation = tab.wait_for("chat_event", "status")["conversation_id"]
+    tab.emit("chat_cancel", {"conversation_id": conversation})
+    assert tab.ended()["cancelled"]
+    tab.answer("build_request", {"status": "done"})  # too late, and nobody waits for it
+    model.answers = [calls("build_lattice", {}), says("Built.")]
+    tab.say("build it", conversation, "m2")
+    tab.answer("build_request", {"status": "done"}, count=2)
+    assert tab.ended(count=2)["text"] == "Built."
+
+
+@pytest.mark.parametrize("is_current", [True, False])
+def test_an_export_puts_a_download_in_the_chat_that_a_reload_keeps(open_tab, model, is_current):  # noqa: F811
+    model.answers = [calls("export_lattice", {"file_type": "igs"}), says("Here it is.")]
+    tab = open_tab()
+    tab.say("give me the igs")
+    tab.answer("export_request", {"download_token": "t1", "is_current": is_current})
+    tab.ended()
+    file = {"download_token": "t1", "is_current": is_current, "file_type": "igs"}
+    assert tab.events("export_ready") == [file]
+    assert open_tab(tab.id, restarted=True).opened["turns"][0]["files"] == [file]
+    assert ("offer a new build" in tool_results(model)[0]) != is_current
+    assert "t1" not in tool_results(model)[0]
+
+
+def test_an_export_without_a_build_gives_no_file(open_tab, model):  # noqa: F811
+    model.answers = [calls("export_lattice", {"file_type": "obj"}), says("Build first.")]
+    tab = open_tab()
+    tab.say("export it")
+    tab.answer("export_request", {"download_token": None, "is_current": False})
+    tab.ended()
+    assert "no finished build" in tool_results(model)[0] and tab.events("export_ready") == []
+
+
+def test_the_page_gets_the_files_of_the_surfaces_that_the_chat_selects(open_tab, model):  # noqa: F811
+    pair = ["ExtrudeBsp1", "DiskSimpleSrf"]
+    model.answers = [
+        calls("select_surfaces", {"calc_mode": "ruling", "surface_ids": pair, "settings": {}}),
+        calls("undo", {}), calls("redo", {}), says("Two surfaces."),
+    ]
+    tab = open_tab()
+    tab.say("rule between them")
+    tab.ended()
+    loaded = tab.events("surface_loaded")
+    assert [(file["slot"], file["surface_id"], file["name"]) for file in loaded] == 2 * [
+        (0, "ExtrudeBsp1", "ExtrudeBsp1.igs"), (1, "DiskSimpleSrf", "DiskSimpleSrf.igs")]
+    assert base64.b64decode(loaded[1]["igs_b64"]) == SURFACES["DiskSimpleSrf"].read_bytes()
+    order = [name for name, _ in tab.seen if name in ("workspace_state_patch", "surface_loaded")]
+    assert order[:3] == ["workspace_state_patch", "surface_loaded", "surface_loaded"]
+    assert [file["surface_id"] for file in open_tab(tab.id).events("surface_loaded")] == pair
+
+
+def test_a_new_mode_sends_the_same_surface_again(open_tab, model):  # noqa: F811
+    model.answers = [
+        calls("select_surfaces", {"calc_mode": mode, "surface_ids": ["RuledFat3"], "settings": {}})
+        for mode in ("extrusion", "revolution")
+    ] + [calls("undo", {}), says("Done.")]
+    tab = open_tab()
+    tab.say("revolve it")
+    tab.ended()
+    assert [patch["changes"]["surfaces"] for patch in tab.events("workspace_state_patch")] == 3 * [["RuledFat3"]]
+    assert len(tab.events("surface_loaded")) == 3
 
 
 def test_without_a_model_the_browser_is_told_that_the_chat_is_off(tmp_path):

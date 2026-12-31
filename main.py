@@ -824,7 +824,7 @@ def handle_calculate(data):
         tolerance = parse_tolerance(data.get('tolerance'))
     except (TypeError, ValueError) as exc:
         logger.exception(f"[CALC] Rejected the request ({calc_mode} mode) — one of the tile/grading numbers wasn't valid: {exc}", extra=_log_extra(sid))
-        emit('error', {'msg': f'Invalid numeric argument: {exc}'})
+        emit('error', {'msg': f'Invalid numeric argument: {exc}', 'silent': silent})
         return
 
     tile_type_int = TILE_TYPE_MAP.get(tile_type)
@@ -838,36 +838,36 @@ def handle_calculate(data):
 
     if tile_type_int is None:
         logger.error(f"[CALC] Rejected the request ({calc_mode} mode) — {tile_type!r} isn't a tile type this server recognizes.", extra=_log_extra(sid))
-        emit('error', {'msg': f'Unknown tileType: {tile_type}'})
+        emit('error', {'msg': f'Unknown tileType: {tile_type}', 'silent': silent})
         return
 
     if calc_mode not in VALID_CALC_MODES:
         logger.error(f"[CALC] Rejected the request — {calc_mode!r} isn't a calculation mode this server recognizes.", extra=_log_extra(sid))
-        emit('error', {'msg': f'Unknown calcMode: {calc_mode}'})
+        emit('error', {'msg': f'Unknown calcMode: {calc_mode}', 'silent': silent})
         return
 
     if not surface_b64:
         logger.error(f"[CALC] Rejected the request ({calc_mode} mode) — no surface file was included.", extra=_log_extra(sid))
-        emit('error', {'msg': 'No surface file provided'})
+        emit('error', {'msg': 'No surface file provided', 'silent': silent})
         return
     try:
         igs_bytes = base64.b64decode(surface_b64)
     except (ValueError, TypeError) as exc:
         logger.exception(f"[CALC] Rejected the request ({calc_mode} mode) — the surface file data couldn't be decoded: {exc}", extra=_log_extra(sid))
-        emit('error', {'msg': f'Invalid surface data: {exc}'})
+        emit('error', {'msg': f'Invalid surface data: {exc}', 'silent': silent})
         return
 
     igs_bytes2 = None
     if calc_mode == CALC_MODE_RULING or CALC_MODE_FILES_REQUIRED.get(calc_mode, 0) > 1:
         if not surface2_b64:
             logger.error(f"[CALC] Rejected the request ({calc_mode} mode) — this mode needs an additional surface file, which wasn't provided.", extra=_log_extra(sid))
-            emit('error', {'msg': 'Ruling mode requires a second surface file'})
+            emit('error', {'msg': 'Ruling mode requires a second surface file', 'silent': silent})
             return
         try:
             igs_bytes2 = base64.b64decode(surface2_b64)
         except (ValueError, TypeError) as exc:
             logger.exception(f"[CALC] Rejected the request ({calc_mode} mode) — a surface file's data couldn't be decoded: {exc}", extra=_log_extra(sid))
-            emit('error', {'msg': f'Invalid second surface data: {exc}'})
+            emit('error', {'msg': f'Invalid second surface data: {exc}', 'silent': silent})
             return
 
     payload = {
@@ -952,11 +952,11 @@ def _run_calculate_dll_phase(dll_instance, payload: dict, sid: str) -> dict | No
 
     new_token  = str(uuid.uuid4())
     out_folder = os.path.join(os.getcwd(), LAST_RESULTS_DIR, new_token)
-    os.makedirs(out_folder, exist_ok=True)
 
     t_dll_start = time.time()
     dll_instance.set_current_sid(sid)
     try:
+        os.makedirs(out_folder, exist_ok=True)
         dispatch_fn = CALC_MODE_DISPATCH[calc_mode]
         saved = p.get('saved_input_paths')
         _log_calc_step(
@@ -975,12 +975,12 @@ def _run_calculate_dll_phase(dll_instance, payload: dict, sid: str) -> dict | No
             )
     except FileNotFoundError as exc:
         logger.exception(f"[CALC] The native engine finished but didn't produce the expected output file ({calc_mode} mode): {exc}", extra=_log_extra(sid))
-        socketio.emit('error', {'msg': f'DLL did not produce output file: {exc}'}, room=sid)
+        socketio.emit('error', {'msg': f'DLL did not produce output file: {exc}', 'silent': payload['silent']}, room=sid)
         shutil.rmtree(out_folder, ignore_errors=True)
         return None
     except Exception as exc:
         logger.exception(f"[CALC] The native engine raised an error while processing \"{filename}\" ({calc_mode} mode): {exc}", extra=_log_extra(sid))
-        socketio.emit('error', {'msg': f'Processing error: {exc}'}, room=sid)
+        socketio.emit('error', {'msg': f'Processing error: {exc}', 'silent': payload['silent']}, room=sid)
         shutil.rmtree(out_folder, ignore_errors=True)
         return None
     finally:
@@ -989,7 +989,7 @@ def _run_calculate_dll_phase(dll_instance, payload: dict, sid: str) -> dict | No
 
     if not obj_content:
         logger.error(f"[CALC] The native engine returned successfully but produced no geometry ({calc_mode} mode).", extra=_log_extra(sid))
-        socketio.emit('error', {'msg': 'No output produced by DLL'}, room=sid)
+        socketio.emit('error', {'msg': 'No output produced by DLL', 'silent': payload['silent']}, room=sid)
         shutil.rmtree(out_folder, ignore_errors=True)
         return None
 
@@ -1040,7 +1040,7 @@ def _finish_calculate(payload: dict, sid: str, dll_result: dict) -> None:
             socketio.emit('update', {'type': 'progress_sending'}, room=sid)
         except Exception as exc:
             logger.exception(f"[CALC] Compressing the result failed ({calc_mode} mode): {exc}", extra=_log_extra(sid))
-            socketio.emit('error', {'msg': 'Compression failed'}, room=sid)
+            socketio.emit('error', {'msg': 'Compression failed', 'silent': payload['silent']}, room=sid)
             shutil.rmtree(out_folder, ignore_errors=True)
             return
 
@@ -1054,14 +1054,18 @@ def _finish_calculate(payload: dict, sid: str, dll_result: dict) -> None:
             shutil.rmtree(out_folder, ignore_errors=True)
             return
 
-        # Success — register the new result and retire the previous one for this session.
-        DOWNLOAD_CACHE[new_token] = {'sid': sid, 'out_obj': out_obj_name, 'out_igs': out_igs_name}
-        old_token = client_state.get(sid, {}).get('current_token')
-        if old_token and old_token != new_token:
-            DOWNLOAD_CACHE.pop(old_token, None)
-            shutil.rmtree(os.path.join(os.getcwd(), LAST_RESULTS_DIR, old_token), ignore_errors=True)
-        if sid in client_state:
-            client_state[sid]['current_token'] = new_token
+        if payload['silent']:
+            # Nobody exports a preview, and the last real build must stay available.
+            shutil.rmtree(out_folder, ignore_errors=True)
+        else:
+            # Success — register the new result and retire the previous one for this session.
+            DOWNLOAD_CACHE[new_token] = {'sid': sid, 'out_obj': out_obj_name, 'out_igs': out_igs_name}
+            old_token = client_state.get(sid, {}).get('current_token')
+            if old_token and old_token != new_token:
+                DOWNLOAD_CACHE.pop(old_token, None)
+                shutil.rmtree(os.path.join(os.getcwd(), LAST_RESULTS_DIR, old_token), ignore_errors=True)
+            if sid in client_state:
+                client_state[sid]['current_token'] = new_token
 
         t_total = time.time() - t_start
         timings = {
@@ -1078,21 +1082,22 @@ def _finish_calculate(payload: dict, sid: str, dll_result: dict) -> None:
             'timings':          timings,
             'args_echo':        args,
             'filename':         filename,
-            'download_token':   new_token,
+            'silent':           payload['silent'],
+            'download_token':   None if payload['silent'] else new_token,
             'saved_input_paths': saved_input_paths,
         }, room=sid)
 
         _log_calc_step(
             payload.get('silent', False),
             f"Done \"{filename}\" — {comp_kb:.0f} KB in {timings['overall_ms']}ms "
-            f"(engine {timings['time_dll_ms']}ms + compress {timings['time_compress_ms']}ms), "
-            f"token={new_token}",
+            f"(engine {timings['time_dll_ms']}ms + compress {timings['time_compress_ms']}ms)",
             sid,
         )
     except Exception:
         # This runs on its own thread — an uncaught exception here would
         # otherwise vanish silently instead of failing the request visibly.
         logger.exception(f"[CALC] Something went wrong wrapping up this calculation ({calc_mode} mode) that wasn't caught anywhere else — see the traceback below.", extra=_log_extra(sid))
+        socketio.emit('error', {'msg': 'The calculation failed', 'silent': payload['silent']}, room=sid)
 
 
 def _run_calculate_job(job: Job) -> None:
@@ -1362,18 +1367,18 @@ def download_results():
         mimetype = 'application/octet-stream'
     else:
         logger.warning(
-            f"[DOWNLOAD] unknown file_type: {file_type!r}  token={token}  folder={out_folder}",
+            f"[DOWNLOAD] unknown file_type: {file_type!r}",
             extra=_log_extra(sid),
         )
         return jsonify({'error': f'Unknown file_type: {file_type}'}), 400
 
     file_path = os.path.join(out_folder, filename)
     if not os.path.exists(file_path):
-        logger.error(f"[DOWNLOAD] file not found: {file_path}", extra=_log_extra(sid))
+        logger.error(f"[DOWNLOAD] file not found: {filename}", extra=_log_extra(sid))
         return jsonify({'error': 'Result file not found'}), 404
 
     file_kb = os.path.getsize(file_path) / 1024
-    logger.info(f"[DOWNLOAD] {file_type}  path={file_path}  size={file_kb:.0f}KB", extra=_log_extra(sid))
+    logger.info(f"[DOWNLOAD] {filename}  size={file_kb:.0f}KB", extra=_log_extra(sid))
     return send_file(file_path, mimetype=mimetype, as_attachment=True, download_name=filename)
 
 

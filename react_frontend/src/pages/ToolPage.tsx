@@ -35,7 +35,7 @@ import {
   type ShadingMode,
 } from '../lib/parameters'
 import { CALC_MODE_DEFS, TESSELLATION_TOLERANCE, TILE_DEFS, type CalcMode, type TileType } from '../calculation_params'
-import type { CalculateArgs, ExportReadyPayload, SurfaceLoadedPayload, ValidationError, WorkspaceChanges } from '../api/types'
+import type { BuildAnswer, CalculateArgs, ExportAnswer, ExportReadyPayload, SurfaceLoadedPayload, ValidationError, WorkspaceChanges } from '../api/types'
 
 /* ─── IGS conversion utility ─── */
 
@@ -43,13 +43,11 @@ import type { CalculateArgs, ExportReadyPayload, SurfaceLoadedPayload, Validatio
  * Sends a .igs file to the server's convert_igs_to_obj endpoint for preview
  * purposes, and also returns the original IGS bytes (base64) so the caller
  * can resend them at Calculate time — the backend no longer persists
- * uploaded files between requests. Pass the workspace ID only for a new upload.
+ * uploaded files between requests.
  */
-async function convertIgsFile(
-  file: File, tolerance: number, workspaceId?: string,
-): Promise<{ objFile: File; igsB64: string; surfaceId?: string }> {
-  const [{ objB64, surfaceId }, igsB64, ...rest] =
-    await Promise.all([convertIgsToObj(file, tolerance, workspaceId), fileToBase64(file)])
+async function convertIgsFile(file: File, tolerance: number): Promise<{ objFile: File; igsB64: string }> {
+  const [{ objB64 }, igsB64, ...rest] =
+    await Promise.all([convertIgsToObj(file, tolerance), fileToBase64(file)])
   if (import.meta.env.DEV) {
     console.log("rest:", rest)
   }
@@ -58,7 +56,7 @@ async function convertIgsFile(
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   const objName = file.name.replace(/\.igs$/i, '.obj')
   const objFile = new File([bytes], objName, { type: 'application/octet-stream' })
-  return { objFile, igsB64, surfaceId }
+  return { objFile, igsB64 }
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -79,6 +77,8 @@ const isFakeChat = import.meta.env.VITE_CHAT === 'fake'
 
 const downloadChatFile = ({ download_token, file_type }: ExportReadyPayload) =>
   isFakeChat ? downloadSample() : downloadResults(download_token, file_type)
+
+const ANOTHER_BUILD = 'Another build is already running.'
 
 /* ─── ToolPage ─── */
 
@@ -249,9 +249,10 @@ export function ToolPage() {
   }
 
   /* ── Validation errors aggregated from child components ── */
-  const [validationErrors, setValidationErrors] = React.useState<Record<string, ValidationError[]>>({})
+  // A ref, so that a build in the same render as a correction does not see the old error.
+  const validationErrorsRef = React.useRef<Record<string, ValidationError[]>>({})
   const handleValidationChange = React.useCallback((source: string, errors: ValidationError[]) => {
-    setValidationErrors(prev => ({ ...prev, [source]: errors }))
+    validationErrorsRef.current[source] = errors
   }, [])
 
   /* Ref so socket callbacks always see the current calcMode without a stale closure */
@@ -273,6 +274,16 @@ export function ToolPage() {
      auto-fits (plain uploads, tile previews) never reuse stale data. */
   const pendingSnapshotRef = React.useRef<{ filename: string; args: CalculateArgs; savedInputPaths: string[] } | null>(null)
 
+
+  /* ── The build that the chat asked for and still waits for ── */
+  const chatBuildRef = React.useRef<((answer: BuildAnswer) => void) | null>(null)
+  const answerChat = React.useCallback((status: BuildAnswer['status'], message?: string) => {
+    chatBuildRef.current?.({ status, message })
+    chatBuildRef.current = null
+  }, [])
+  // What the running and the last finished build were made from, to tell whether an export is up to date.
+  const runningBuildRef = React.useRef('')
+  const finishedBuildRef = React.useRef('')
 
   /* ── Load bundled default tile on mount so preview is ready without a server round-trip ── */
   React.useEffect(() => {
@@ -306,8 +317,8 @@ export function ToolPage() {
         }
       } else {
         // model_obj — either a macro shape preview or a real calculation result
-        if (pendingMacroCountRef.current > 0) {
-          pendingMacroCountRef.current -= 1
+        if (payload.silent ?? pendingMacroCountRef.current > 0) {
+          pendingMacroCountRef.current = Math.max(0, pendingMacroCountRef.current - 1)
           if (payload.obj_gz_b64) {
             setMacroShapeGzB64(payload.obj_gz_b64)
           }
@@ -317,6 +328,8 @@ export function ToolPage() {
           setOverlayPhase('calculating')
           setResultGzB64(payload.obj_gz_b64)
           setDownloadToken(payload.download_token)
+          finishedBuildRef.current = runningBuildRef.current
+          answerChat('done')
           if (payload.args_echo) {
             pendingSnapshotRef.current = {
               filename: payload.filename, args: payload.args_echo,
@@ -331,12 +344,20 @@ export function ToolPage() {
       }
     })
     const unsubError = socket.onError(err => {
+      if (err.silent) {  // only a preview failed, so a real build goes on
+        pendingMacroCountRef.current = Math.max(0, pendingMacroCountRef.current - 1)
+        setErrorMsg(err.message)
+        return
+      }
+      answerChat('failed', err.message)
       pendingMacroCountRef.current = 0
       setIsCalculating(false)
       setOverlayPhase('calculating')
       setErrorMsg(err.message)
     })
     const unsubDisconnect = socket.onDisconnect(() => {
+      answerChat('failed', 'The page lost its connection.')
+      setDownloadToken(null)  // the server deletes the build on disconnect
       if (!isCalculatingRef.current) return
       pendingMacroCountRef.current = 0
       setIsCalculating(false)
@@ -367,9 +388,10 @@ export function ToolPage() {
       setIsCalculating(false)
       setOverlayPhase('calculating')
       setQueueBusyMsg(rejection.message)
+      answerChat('rejected', rejection.message)
     })
-    return () => { unsubResult(); unsubError(); unsubDisconnect(); unsubUpdate(); unsubQueueStatus(); unsubQueueRejected() }
-  }, [socket])
+    return () => { unsubResult(); unsubError(); unsubDisconnect(); unsubUpdate(); unsubQueueStatus(); unsubQueueRejected(); answerChat('failed', 'The user left the tool page.') }
+  }, [socket, answerChat])
 
   /* ── Hidden log-viewer access (Ctrl+Shift+L) ── */
   React.useEffect(() => {
@@ -446,6 +468,18 @@ export function ToolPage() {
     setTileSliderValues(values)
   }, [])
   
+  /* ── Surfaces that are still loading ── */
+  // Goes up when the surfaces change, so that a slow conversion cannot bring an old one back.
+  const surfaceLoadRef = React.useRef(0)
+  // The slots whose files the chat's server still sends. It also sends files that the page still has, after a reconnect.
+  const awaitedSlotsRef = React.useRef(new Set<number>())
+  const surfaceLoadErrorRef = React.useRef<string | null>(null)
+  const dropLoadingSurfaces = React.useCallback(() => {
+    awaitedSlotsRef.current.clear()
+    surfaceLoadErrorRef.current = null
+    return surfaceLoadRef.current += 1
+  }, [])
+
   /* ── Tessellation tolerance commit → re-convert surfaces + recalc tile, no Effect needed:
      this only ever fires from the Tolerance slider's onValueCommit (LatticeMenu.tsx),
      so the work belongs in the handler, not in an Effect reacting to the resulting state.
@@ -457,10 +491,12 @@ export function ToolPage() {
     setErrorMsg(null)
     setIgsConversionTolerance(v)
     const conversions: Promise<void>[] = []
+    const load = surfaceLoadRef.current
     if (originalIgsFile) {
       conversions.push(
         convertIgsFile(originalIgsFile, v)
           .then(({ objFile, igsB64 }) => {
+            if (load !== surfaceLoadRef.current) return
             setUploadedFile(objFile)
             setUploadedIgsB64(igsB64)
           })
@@ -471,6 +507,7 @@ export function ToolPage() {
       conversions.push(
         convertIgsFile(originalIgsFile2, v)
           .then(({ objFile, igsB64 }) => {
+            if (load !== surfaceLoadRef.current) return
             setUploadedFile2(objFile)
             setUploadedIgsB64_2(igsB64)
           })
@@ -501,6 +538,7 @@ export function ToolPage() {
   }, [socket, igsConversionTolerance, setErrorMsg])
 
   const handleCalcModeChange = React.useCallback((mode: CalcMode) => {
+    dropLoadingSurfaces()
     pendingMacroCountRef.current = 0
     setErrorMsg(null)
     setUploadedFile(null)
@@ -515,7 +553,7 @@ export function ToolPage() {
     setDisplayedLayers([])
     setSurfaceIds([])
     setCalcMode(mode)
-  }, [])
+  }, [dropLoadingSurfaces])
 
   /* ── File upload ── */
   const handleFilesAdd = React.useCallback(async (files: File[]) => {
@@ -531,6 +569,8 @@ export function ToolPage() {
       return
     }
 
+    const load = dropLoadingSurfaces()
+    setSurfaceIds([])
     const required = CALC_MODE_DEFS[calcMode].requiredFilesCount
     if (files.length !== required) {
       setErrorMsg(`${calcMode === RULING ? 'Ruling' : CALC_MODE_DEFS[calcMode].label} mode requires exactly ${required} surface file${required > 1 ? 's' : ''} — upload them all at once.`)
@@ -543,14 +583,13 @@ export function ToolPage() {
       setOriginalIgsFile2(null)
       setMacroShapeGzB64(null)
       setDownloadToken(null)
-      setSurfaceIds([])
       return
     }
 
     setViewerResetKey('file-' + Date.now())
     try {
-      const results = await Promise.all(files.map(f => convertIgsFile(f, igsConversionTolerance, workspace.workspaceId)))
-      setSurfaceIds(results.flatMap(({ surfaceId }) => surfaceId ?? []))
+      const results = await Promise.all(files.map(f => convertIgsFile(f, igsConversionTolerance)))
+      if (load !== surfaceLoadRef.current) return
       setOriginalIgsFile(files[0])
       setUploadedFile(results[0].objFile)
       setUploadedIgsB64(results[0].igsB64)
@@ -559,11 +598,14 @@ export function ToolPage() {
         setUploadedFile2(results[1].objFile)
         setUploadedIgsB64_2(results[1].igsB64)
       }
-    } catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file') }
-  }, [calcMode, igsConversionTolerance, workspace])
+    } catch (err) {
+      if (load === surfaceLoadRef.current) setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file')
+    }
+  }, [calcMode, igsConversionTolerance, dropLoadingSurfaces])
 
   /* ── Clear handlers ── */
   const handleClear1 = React.useCallback(() => {
+    dropLoadingSurfaces()
     pendingMacroCountRef.current = 0
     setUploadedFile(null)
     setUploadedIgsB64(null)
@@ -572,35 +614,35 @@ export function ToolPage() {
     setResultGzB64(null)
     setDownloadToken(null)
     setSurfaceIds([])
-  }, [])
+  }, [dropLoadingSurfaces])
 
   const handleClear2 = React.useCallback(() => {
+    dropLoadingSurfaces()
     pendingMacroCountRef.current = 0
     setUploadedFile2(null)
     setUploadedIgsB64_2(null)
     setOriginalIgsFile2(null)
     setMacroShapeGzB64(null)
     setSurfaceIds([])
-  }, [])
+  }, [dropLoadingSurfaces])
 
   /* ── Changes from the chat ──
      Nothing here may report to the server: it already has these values. */
   // The tile as last set. A second chat change can arrive before React renders the first.
   const tileRef = React.useRef({ type: tileType, values: tileSliderValues })
   React.useEffect(() => { tileRef.current = { type: tileType, values: tileSliderValues } }, [tileType, tileSliderValues])
-  // Goes up when the chat replaces the surfaces, so that a slow conversion cannot bring an old one back.
-  const chatLoadRef = React.useRef(0)
+  const surfaceLoadsRef = React.useRef<Promise<unknown>>(Promise.resolve())
 
   const applyChatChanges = React.useCallback((changes: WorkspaceChanges) => {
     const apply = <T,>(value: T | undefined, set: (value: T) => void) => { if (value !== undefined) set(value) }
     if (changes.calc_mode || changes.surfaces) {
       const pendingPreviews = pendingMacroCountRef.current
-      chatLoadRef.current += 1
       apply(changes.calc_mode, handleCalcModeChange)
       // Both slots go, also when one surface stays: an old and a new one together can crash the engine.
       handleClear1()
       handleClear2()
       apply(changes.surfaces, setSurfaceIds)
+      awaitedSlotsRef.current = new Set(changes.surfaces?.keys())
       // The handlers above forget the previews still on their way, which would then count as real builds.
       pendingMacroCountRef.current = pendingPreviews
     }
@@ -632,11 +674,12 @@ export function ToolPage() {
   }, [handleCalcModeChange, handleClear1, handleClear2, handleCameraModeChange, socket, igsConversionTolerance])
 
   const loadChatSurface = React.useCallback(async ({ slot, name, igs_b64 }: SurfaceLoadedPayload) => {
-    const load = chatLoadRef.current
+    if (!awaitedSlotsRef.current.delete(slot)) return
+    const load = surfaceLoadRef.current
     try {
       const file = new File([Uint8Array.from(atob(igs_b64), char => char.charCodeAt(0))], name)
       const { objFile, igsB64 } = await convertIgsFile(file, igsConversionTolerance)
-      if (load !== chatLoadRef.current) return
+      if (load !== surfaceLoadRef.current) return
       if (slot === 0) {
         setOriginalIgsFile(file)
         setUploadedFile(objFile)
@@ -649,12 +692,17 @@ export function ToolPage() {
       setResultGzB64(null)  // a tile preview that arrived meanwhile would hide the surface
       setViewerResetKey('file-' + Date.now())
     } catch (err) {
-      if (load === chatLoadRef.current) setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file')
+      if (load !== surfaceLoadRef.current) return
+      surfaceLoadErrorRef.current = err instanceof Error ? err.message : 'Failed to convert IGS file'
+      setErrorMsg(surfaceLoadErrorRef.current)
+      setSurfaceIds([])  // the chat can select it again
     }
   }, [igsConversionTolerance])
 
   React.useEffect(() => workspace.onWorkspacePatch(applyChatChanges), [workspace, applyChatChanges])
-  React.useEffect(() => workspace.onSurfaceLoaded(loadChatSurface), [workspace, loadChatSurface])
+  React.useEffect(() => workspace.onSurfaceLoaded(surface => {
+    surfaceLoadsRef.current = Promise.all([surfaceLoadsRef.current, loadChatSurface(surface)])
+  }), [workspace, loadChatSurface])
 
   /* ── The settings by their names on the server ── */
   const settings = React.useMemo((): WorkspaceChanges => ({
@@ -672,32 +720,43 @@ export function ToolPage() {
   const handleTravel = async (type: 'undo' | 'redo') => setErrorMsg((await workspace.travel(type)).error ?? null)
 
   /* ── Calculate ── */
-  const handleCalculate = React.useCallback(async () => {
+  // What a build is made from.
+  const getBuildInputs = React.useCallback(() => JSON.stringify([
+    calcMode, tileType, nt1, nt2, nt3, g1, g2, tileSliderValues, extrudeLength, igsConversionTolerance,
+    uploadedIgsB64, uploadedIgsB64_2,
+  ]), [calcMode, tileType, nt1, nt2, nt3, g1, g2, tileSliderValues, extrudeLength, igsConversionTolerance,
+    uploadedIgsB64, uploadedIgsB64_2])
+
+  const handleCalculate = React.useCallback(async (fromChat: boolean) => {
+    const refuse = (message: string) => {
+      setErrorMsg(message)
+      if (fromChat) answerChat('rejected', message)
+    }
     setErrorMsg(null)
     setQueueBusyMsg(null)
     pendingMacroCountRef.current = 0  // cancel any in-flight macro preview routing
-    const allErrors = Object.values(validationErrors).flat()
+    const allErrors = Object.values(validationErrorsRef.current).flat()
     if (allErrors.length > 0) {
-      setErrorMsg(allErrors[0].message)
+      refuse(allErrors[0].message)
       return
     }
 
     if (calcMode === RULING) {
       if (!uploadedFile && !uploadedFile2) {
-        setErrorMsg('Please upload both surface files')
+        refuse('Please upload both surface files')
         return
       }
       if (!uploadedFile || !uploadedIgsB64) {
-        setErrorMsg('Please upload Surface 1')
+        refuse('Please upload Surface 1')
         return
       }
       if (!uploadedFile2 || !uploadedIgsB64_2) {
-        setErrorMsg('Please upload Surface 2')
+        refuse('Please upload Surface 2')
         return
       }
     } else {
       if (!uploadedFile || !uploadedIgsB64) {
-        setErrorMsg('Please upload a 3D file first')
+        refuse('Please upload a 3D file first')
         return
       }
     }
@@ -713,8 +772,45 @@ export function ToolPage() {
       args: { tileType, calcMode, nt1, nt2, nt3, g1, g2, tileParams: tileSliderValues, extrudeLength },
       tolerance: igsConversionTolerance
     }
+    runningBuildRef.current = getBuildInputs()
+    // The chat's build can still wait for a surface. It must not get the result of the user's build.
+    if (!fromChat) answerChat('rejected', ANOTHER_BUILD)
     socket.calculate(calculateArgs)
-  }, [validationErrors, calcMode, uploadedFile, uploadedFile2, uploadedIgsB64, uploadedIgsB64_2, nt1, nt2, nt3, g1, g2, tileSliderValues, tileType, extrudeLength, igsConversionTolerance, socket, setErrorMsg, setQueueBusyMsg])
+  }, [calcMode, uploadedFile, uploadedFile2, uploadedIgsB64, uploadedIgsB64_2, nt1, nt2, nt3, g1, g2, tileSliderValues, tileType, extrudeLength, igsConversionTolerance, socket, setErrorMsg, setQueueBusyMsg, answerChat, getBuildInputs])
+
+  /* ── Builds and exports that the chat asks for ── */
+  const [chatBuilds, setChatBuilds] = React.useState(0)
+  React.useEffect(() => workspace.onBuildRequest(async answer => {
+    if (isCalculatingRef.current || chatBuildRef.current) {
+      answer({ status: 'rejected', message: ANOTHER_BUILD })
+      return
+    }
+    chatBuildRef.current = answer
+    await surfaceLoadsRef.current
+    if (chatBuildRef.current !== answer) return  // the chat already has its answer
+    if (surfaceLoadErrorRef.current) {
+      answerChat('rejected', surfaceLoadErrorRef.current)
+      return
+    }
+    setChatBuilds(count => count + 1)
+  }), [workspace, answerChat])
+  // Stop also ends a build that still waits for a surface.
+  React.useEffect(() => workspace.onChatEvent(({ type }) => {
+    if (type === 'done' || type === 'error') chatBuildRef.current = null
+  }), [workspace])
+  // Effects, so that the build and the export have every change that the chat made before them.
+  React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- it runs once for each request, not in a loop
+    if (chatBuildRef.current) void handleCalculate(true)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatBuilds])
+
+  const [answerExport, setAnswerExport] = React.useState<(answer: ExportAnswer) => void>()
+  React.useEffect(() => workspace.onExportRequest(answer => setAnswerExport(() => answer)), [workspace])
+  React.useEffect(() => {
+    answerExport?.({ download_token: downloadToken, is_current: finishedBuildRef.current === getBuildInputs() })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answerExport])
 
   /* ── Export ── */
   const handleExportObj = React.useCallback(() => {
@@ -856,7 +952,7 @@ export function ToolPage() {
         <div style={isNarrow && !isChatOn ? { ...centerStyle, ...narrowCenterStyle } : centerStyle}>
           <div style={isNarrow ? { ...toolbarRowStyle, flexWrap: 'wrap' } : toolbarRowStyle}>
             <Toolbar
-              onCalculate={handleCalculate}
+              onCalculate={() => void handleCalculate(false)}
               cameraMode={cameraMode}
               isCalculating={isCalculating}
               canExport={!!downloadToken}

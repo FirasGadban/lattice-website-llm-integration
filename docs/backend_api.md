@@ -153,7 +153,8 @@ Sent by the server after both `calculate` and `calculate_tile`.
 {
   "filename": "mypart_reduced.obj",
   "obj_gz_b64": "<base64(gzip(obj))>",  // gzip-compressed OBJ text, base64-encoded
-  "download_token": "550e8400-e29b-41d4-a716-446655440000",  // UUID v4
+  "silent": false,               // true for a preview
+  "download_token": "550e8400-e29b-41d4-a716-446655440000",  // UUID v4, or null for a preview, which cannot be exported
   "timings": {
     "client_to_server_ms": 42.1,   // round-trip send time (null if client_ts not provided)
     "time_processed_ms": 310.5,    // DLL computation time
@@ -213,8 +214,9 @@ Emitted when a server-side error occurs during `calculate` or file I/O.
 // or
 { "message": "Error: STL ascii file not found at ..." }
 ```
+An error of `calculate` also has `silent`, which is `true` for a preview.
 
-> **React frontend:** both shapes are normalized to `ErrorPayload { message: string }` inside  
+> **React frontend:** both shapes are normalized to `ErrorPayload { message: string, silent?: boolean }` inside  
 > `LatticeSocketClient.onError()`. Components always receive a single consistent type.
 
 ---

@@ -20,24 +20,24 @@ FileType = Annotated[Literal["obj", "igs"], Field(description="obj is a mesh. ig
 
 
 class Engine(Protocol):
-    """What the tools need from an engine. `built` holds the settings of the last finished build."""
+    """What the tools need from an engine."""
 
-    built: LatticeState | None
+    async def build(self, state: LatticeState) -> int | None:
+        """Build the lattice and return its face count, if known. Raises BuildRefused or BuildFailed."""
 
-    async def build(self, state: LatticeState) -> int:
-        """Build the lattice and return its face count. Raises BuildRefused or BuildFailed."""
+    async def export(self, file_type: FileType, state: LatticeState) -> tuple[str, bool] | None:
+        """Give the user a file of the last finished build, or return None if there is none.
 
-    def export(self, file_type: FileType) -> str:
-        """Give the user a file of the last finished build and return its name, without the path."""
+        Returns its name, without the path, and whether it was built from `state`.
+        """
 
 
 class DllEngine:
     """Builds with a DLL that nothing else uses. Builds go to `builds` and exported files to `exports`."""
 
     def __init__(self, dll: DllInstance, builds: Path, exports: Path) -> None:
-        self.built: LatticeState | None = None
         self._dll, self._builds, self._exports = dll, builds, exports
-        self._last: Build | None = None
+        self._last: tuple[Build, LatticeState] | None = None
 
     async def build(self, state: LatticeState) -> int:
         """Build in a worker thread, so that the event loop stays free. Keeps only the files of the last good build."""
@@ -47,17 +47,20 @@ class DllEngine:
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
-        previous, self._last, self.built = self._last, finished, state
+        previous, self._last = self._last, (finished, state)
         if previous:
-            shutil.rmtree(previous.obj.parent, ignore_errors=True)
+            shutil.rmtree(previous[0].obj.parent, ignore_errors=True)
         return finished.faces
 
-    def export(self, file_type: FileType) -> str:
+    async def export(self, file_type: FileType, state: LatticeState) -> tuple[str, bool] | None:
         """Copy a file of the last finished build to the exports folder."""
-        source: Path = getattr(self._last, file_type)
+        if self._last is None:
+            return None
+        finished, built = self._last
+        source: Path = getattr(finished, file_type)
         name = f"lattice-{source.parent.name}.{file_type}"
         shutil.copyfile(source, self._exports / name)
-        return name
+        return name, built == state
 
 
 class BuildResult(BaseModel):
@@ -75,8 +78,13 @@ class ExportResult(BaseModel):
     warning: str | None = None
 
 
-def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engine) -> None:
-    """Add the build and export tools to `server`. They build the settings in `workspace`."""
+def register_engine_tools(
+    server: MCPServer, workspace: Workspace, engine: Engine, has_time_limit: bool = True
+) -> None:
+    """Add the build and export tools to `server`. They build the settings in `workspace`.
+
+    Without the time limit, build_lattice always waits for the end of the build.
+    """
     # The build whose result no tool call has returned yet, with its settings.
     pending: tuple[LatticeState, asyncio.Task[BuildResult]] | None = None
 
@@ -89,13 +97,15 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
 
         The lattice is built only if the status is "done". "rejected" means that the settings cannot be built.
         "running" means that the build is not finished. Tell the user, and call this again only when they ask about it.
+
+        Call it also when `surfaces` is empty, because the user may have uploaded a file. It says if one is missing.
         """
         nonlocal pending
         if pending is None:
             pending = workspace.lattice, asyncio.create_task(_build(engine, workspace.lattice))
         state, task = pending
         # Unlike wait_for, this leaves the build running after the time limit or a cancelled call.
-        await asyncio.wait([task], timeout=BUILD_WAIT)
+        await asyncio.wait([task], timeout=BUILD_WAIT if has_time_limit else None)
         if task.done():
             # Another call may have started a newer build since this one ended.
             if pending and pending[1] is task:
@@ -117,12 +127,13 @@ def register_engine_tools(server: MCPServer, workspace: Workspace, engine: Engin
     @server.tool()
     async def export_lattice(file_type: FileType) -> ExportResult:
         """Export the last finished build as a file for the user. This never starts a build."""
-        if engine.built is None:
+        exported = await engine.export(file_type, workspace.lattice)
+        if exported is None:
             raise ToolError("There is no finished build to export. Offer to build the lattice.")
-        outdated = engine.built != workspace.lattice
-        return ExportResult(file_name=engine.export(file_type), warning=(
+        file_name, is_current = exported
+        return ExportResult(file_name=file_name, warning=None if is_current else (
             "The settings changed after this build, so the file does not match them. "
-            "Tell the user, and offer a new build." if outdated else None
+            "Tell the user, and offer a new build."
         ))
 
 

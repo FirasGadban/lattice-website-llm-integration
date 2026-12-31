@@ -125,6 +125,24 @@ def test_disconnect_during_compression_discards_result(monkeypatch):
     assert dirs_after == dirs_before  # no leaked last_results/<token>/ folder
 
 
+@pytest.mark.parametrize("break_it", [
+    lambda patch: patch.setattr(main_module, 'LAST_RESULTS_DIR', __file__),  # the folder cannot be made
+    lambda patch: patch.setattr(main_module.shutil, 'rmtree', lambda *_, **__: 1 / 0),
+], ids=["before", "after"])
+def test_a_problem_around_the_calculation_reaches_the_browser(monkeypatch, tmp_path, break_it):
+    """The page and the chat wait for an end, so every failure must send one."""
+    _install_fake_revolution(monkeypatch, delay=0)
+    monkeypatch.setattr(main_module, 'LAST_RESULTS_DIR', str(tmp_path))
+    break_it(monkeypatch)
+    client = main_module.socketio.test_client(main_module.app)
+    received = []
+    client.emit('calculate', _calc_payload() | {'silent': True})
+    assert _wait_until(lambda: received.extend(client.get_received()) or [
+        event for event in received if event['name'] == 'error'])
+    [error] = [event for event in received if event['name'] == 'error']
+    assert error['args'][0]['silent'] is True
+
+
 def test_second_real_calculate_starts_before_first_ones_compression_finishes(monkeypatch):
     """Regression for the busy-window shrink: the worker must free itself
     for the next job the instant the DLL call ends, not after compression
@@ -231,6 +249,39 @@ def test_silent_calculate_never_enters_the_main_queue_or_blocks_it(monkeypatch):
     main_module.dll_background_lane.release()
     # Give the finish phase (including logging) time to complete before test ends
     time.sleep(0.2)
+
+
+def test_a_preview_keeps_the_last_real_build_and_makes_no_download(monkeypatch):
+    """Build, move the extrusion length (which sends a preview), export: the file is still there."""
+    def fake(dll_instance, out_folder, *args):
+        for name in ('MSRevolv.obj', 'MSRevolv.igs'):
+            with open(os.path.join(out_folder, name), 'w') as file:
+                file.write('lattice')
+        return "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", 'MSRevolv.obj', 'MSRevolv.igs'
+
+    monkeypatch.setitem(main_module.CALC_MODE_DISPATCH, main_module.CALC_MODE_REVOLUTION, fake)
+    client = main_module.socketio.test_client(main_module.app)
+    results = []
+
+    def calculate(silent):
+        count = len(results)
+        client.emit('calculate', _calc_payload() | {'silent': silent})
+        assert _wait_until(lambda: results.extend(
+            event['args'][0] for event in client.get_received() if event['name'] == 'result') or len(results) > count)
+        return results[-1]
+
+    def folders():
+        return set(os.listdir(main_module.LAST_RESULTS_DIR))
+
+    built, before = calculate(silent=False), folders()
+    preview = calculate(silent=True)
+    answer = main_module.app.test_client().post(
+        '/download-results', data={'token': built['download_token'], 'file_type': 'obj'})
+    assert (answer.status_code, answer.data) == (200, b'lattice')
+    answer.close()
+    assert (built['silent'], preview['silent'], preview['download_token']) == (False, True, None)
+    assert folders() == before
+    client.disconnect()
 
 
 def test_previews_wait_for_the_background_lane(monkeypatch):
