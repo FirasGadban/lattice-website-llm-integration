@@ -103,6 +103,8 @@ export function createFakeChat(stepMs = 120): WorkspaceTransport {
       onSurface.add(handler)
       return () => onSurface.delete(handler)
     },
+    onBuildRequest: () => () => {},
+    onExportRequest: () => () => {},
   }
 }
 

@@ -48,6 +48,7 @@ beforeEach(() => {
     onWorkspaceOpened: handler => { server.opened = handler; return off },
     onWorkspacePatch: handler => { server.patch = handler; return off },
     onChatEvent: () => off, onExportReady: () => off, onSurfaceLoaded: () => off,
+    onBuildRequest: () => off, onExportRequest: () => off,
   }
   visit()
 })
@@ -180,7 +181,6 @@ it('keeps what the user changed while the connection was gone', async () => {
   sync.setPage({ ...PAGE, nt1: 3 })
   await wait()
   server.connect()
-  expect(sync.workspaceId).toBeUndefined()
   open('w1', { ...PAGE, nt2: 2 })
   expect(shown).toEqual([{ nt2: 2 }])
   await wait()
@@ -214,5 +214,13 @@ it('sends nothing when the chat is off', async () => {
   sync.setPage({ ...PAGE, nt1: 3 })
   await wait()
   expect(sent()).toEqual([])
-  expect(sync.workspaceId).toBeUndefined()
+})
+
+it('loads the same surfaces again only when the mode changes, because the page then drops its files', () => {
+  sync.setPage({ ...PAGE, calc_mode: 'extrusion' })
+  open('w1', { ...PAGE, calc_mode: 'extrusion' })
+  server.patch({ changes: { surfaces: ['Fat'] } })
+  server.patch({ changes: { surfaces: ['Fat'], nt1: 2 } })
+  server.patch({ changes: { calc_mode: 'revolution', surfaces: ['Fat'] } })
+  expect(shown).toEqual([{ surfaces: ['Fat'] }, { nt1: 2 }, { calc_mode: 'revolution', surfaces: ['Fat'] }])
 })

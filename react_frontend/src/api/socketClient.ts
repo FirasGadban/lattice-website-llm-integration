@@ -15,6 +15,8 @@ import type {
   ExportReadyPayload,
   WorkspacePatchPayload,
   SurfaceLoadedPayload,
+  BuildAnswer,
+  ExportAnswer,
   Ack,
   UiActionPayload,
   WorkspaceOpenedPayload,
@@ -30,11 +32,13 @@ interface RawResult {
   args_echo?: ModelOBJResult['args_echo'];
   download_token?: string;
   saved_input_paths?: ModelOBJResult['saved_input_paths'];
+  silent?: boolean;
 }
 
 interface RawError {
   msg?: string;
   message?: string;
+  silent?: boolean;
 }
 
 // ─── Public callback types ────────────────────────────────────────────────────
@@ -58,6 +62,12 @@ export class LatticeSocketClient {
   constructor(serverUrl = import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_BACKEND_LOCAL_URL || '') {
     this.socket = io(serverUrl);
     this.socket.on('result', this.handleRawResult.bind(this));
+    // The chat waits for an answer, so without a tool page to give one, it gets an empty one.
+    for (const event of ['build_request', 'export_request']) {
+      this.socket.on(event, (answer: (nothing: null) => void) => {
+        if (this.socket.listeners(event).length === 1) answer(null);
+      });
+    }
     if (import.meta.env.DEV) {
       this.socket.on('[DEV] connect', () => console.log('[socket] connected', this.socket.id))
       this.socket.on('[DEV] disconnect', (reason) => console.log('[socket] disconnected:', reason))
@@ -132,7 +142,7 @@ export class LatticeSocketClient {
 
   onError(handler: ErrorHandler): () => void {
     this.socket.on('error', (raw: RawError) => {
-      handler({ message: raw.msg ?? raw.message ?? 'Unknown server error' });
+      handler({ message: raw.msg ?? raw.message ?? 'Unknown server error', silent: raw.silent });
     });
     return () => this.socket.off('error', handler);
   }
@@ -187,6 +197,18 @@ export class LatticeSocketClient {
     return () => this.socket.off('surface_loaded', handler);
   }
 
+  /** The chat asks the page to build what it shows. Call `answer` once, when the build has ended. */
+  onBuildRequest(handler: (answer: (answer: BuildAnswer) => void) => void): () => void {
+    this.socket.on('build_request', handler);
+    return () => this.socket.off('build_request', handler);
+  }
+
+  /** The chat asks for the last finished build. */
+  onExportRequest(handler: (answer: (answer: ExportAnswer) => void) => void): () => void {
+    this.socket.on('export_request', handler);
+    return () => this.socket.off('export_request', handler);
+  }
+
   // ── Internal ──────────────────────────────────────────────────────────────
 
   private resultHandlers = new Set<ResultHandler>();
@@ -211,6 +233,7 @@ export class LatticeSocketClient {
           timings: raw.timings!,
           args_echo: raw.args_echo,
           saved_input_paths: raw.saved_input_paths,
+          silent: raw.silent,
         }
       : {
           kind: 'tile_obj',

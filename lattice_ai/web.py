@@ -3,6 +3,7 @@
 Workspace IDs and chat text must not reach the log, because every visitor can read it.
 """
 import asyncio
+import base64
 import logging
 import secrets
 import sqlite3
@@ -15,15 +16,21 @@ from threading import BoundedSemaphore, Lock, Thread
 from typing import Annotated, Any, Literal
 from weakref import WeakValueDictionary
 
+from flask import request as http_request
 from flask import session
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from mcp import Client
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
 from lattice_ai.agent import LLMConfig, LLMError, Turn, run_turn
+from lattice_ai.engine import SURFACES, BuildFailed, BuildRefused
+from lattice_ai.engine_tools import Engine, FileType, register_engine_tools
 from lattice_ai.mcp_server import make_server
-from lattice_ai.state import ChangeRefused, LatticeChange, ViewerChange, apply_viewer_change, merge_change
-from lattice_ai.surface_tools import MODES
+from lattice_ai.state import (
+    ChangeRefused, LatticeChange, LatticeState, ViewerChange, apply_viewer_change, merge_change, safety_problems,
+)
+from lattice_ai.surface_tools import MODES, register_surface_tools
 from lattice_ai.workspace import Action, Snapshot, Workspace
 
 KEEP_SECONDS = 7 * 24 * 3600
@@ -35,6 +42,10 @@ SITE_BUSY = "The assistant is busy with other visitors. Try again in a minute."
 NOT_OPEN = "The chat is not connected. Reload the page."
 INTERRUPTED = "The server restarted during this request. Some of the changes may already be applied."
 FAILED = "Something went wrong during this request. Some of the changes may already be applied."
+NO_PAGE = "The page did not answer, so the result is not known. The user may have closed or reloaded it."
+NOT_ONE_SURFACE = (
+    "The file does not hold a single surface. It may have several shapes. The user needs a file with one surface."
+)
 UNFINISHED = "I did not finish this request. Some of the changes may already be applied."
 
 logger = logging.getLogger("lattice")
@@ -81,6 +92,20 @@ class ChatCancel(BaseModel):
     conversation_id: str
 
 
+class BuildAnswer(BaseModel):
+    """How the page's build ended. "rejected" means that it did not start."""
+
+    status: Literal["done", "failed", "rejected"]
+    message: Annotated[str, Field(max_length=1000)] = ""
+
+
+class ExportAnswer(BaseModel):
+    """The page's last finished build, if any, and whether it matches the settings and files on the page."""
+
+    download_token: Annotated[str, Field(min_length=1, max_length=100)] | None
+    is_current: bool
+
+
 class Record(BaseModel):
     """One stored chat."""
 
@@ -95,6 +120,7 @@ class Chat:
     """The workspace of one browser tab and its conversation. `workspace.lock` guards all of it.
 
     `history` is for the model. `turns` is for the page, in the form of ChatTurn in react_frontend/src/lib/chat.ts.
+    `page` is the Socket.IO ID of the page that sent the last message. It builds and exports.
     """
 
     id: str = field(default_factory=lambda: secrets.token_urlsafe(24), repr=False)
@@ -103,6 +129,7 @@ class Chat:
     history: list[dict[str, Any]] = field(default_factory=list)
     turns: list[dict[str, Any]] = field(default_factory=list)
     running: asyncio.Task | None = None
+    page: str | None = field(default=None, repr=False)
 
 
 class ChatStore:
@@ -187,6 +214,59 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
         ids = {"conversation_id": chat.conversation_id, "message_id": chat.turns[-1]["id"]}
         socketio.emit("chat_event", ids | {"type": event_type} | fields, to=chat.id)
 
+    def send_surfaces(chat: Chat, to: str) -> None:
+        """Send the files of the selected sample surfaces. The page needs them to show and build the lattice."""
+        for slot, surface in enumerate(chat.workspace.lattice.surfaces):
+            content = base64.b64encode(SURFACES[surface].read_bytes()).decode()
+            fields = {"slot": slot, "surface_id": surface, "name": f"{surface}.igs", "igs_b64": content}
+            socketio.emit("surface_loaded", fields, to=to)
+
+    class PageEngine:
+        """Builds and exports with the page's own Calculate and Export, so the chat gives the same results."""
+
+        def __init__(self, chat: Chat) -> None:
+            self._chat = chat
+
+        async def build(self, state: LatticeState) -> None:
+            """Ask the page to build what it shows. Unlike the user, the chat may not build unsafe settings."""
+            if problems := safety_problems(state):
+                raise BuildRefused(" ".join(problems))
+            send_event(self._chat, "status", state="building")
+            try:
+                answer = await self._ask_page("build_request", BuildAnswer)
+            finally:
+                send_event(self._chat, "status", state="thinking")
+            if answer.status == "rejected":
+                raise BuildRefused(answer.message)
+            if answer.status == "failed":
+                raise BuildFailed(NOT_ONE_SURFACE if "not holding a surface" in answer.message else answer.message)
+
+        async def export(self, file_type: FileType, state: LatticeState) -> tuple[str, bool] | None:
+            """Put a download button in the chat."""
+            answer = await self._ask_page("export_request", ExportAnswer)
+            if answer.download_token is None:
+                return None
+            file = answer.model_dump() | {"file_type": file_type}
+            with self._chat.workspace.lock:
+                self._chat.turns[-1]["files"].append(file)
+                store.save(self._chat)
+                socketio.emit("export_ready", file, to=self._chat.id)
+            return f"lattice.{file_type}", answer.is_current
+
+        async def _ask_page(self, event: str, model: type[BaseModel]) -> Any:
+            """Send a request to the page and wait for its answer, as long as the page is connected."""
+            answers: list[Any] = []
+            page = self._chat.page
+            socketio.emit(event, to=page, callback=lambda answer=None, *_: answers.append(answer))
+            while not answers:
+                if not socketio.server.manager.is_connected(page, "/"):
+                    raise ToolError(NO_PAGE)
+                await asyncio.sleep(0.1)
+            try:
+                return model.model_validate(answers[0])
+            except ValidationError:
+                raise ToolError(NO_PAGE) from None
+
     def on_change(chat: Chat, action: Action) -> None:
         """Tell the browser about a change that it did not make itself, and store it."""
         if action.source == "llm":
@@ -195,7 +275,12 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
             send_event(chat, "action", action_id=secrets.token_hex(8), changes=changes)
         if action.source == "llm" or action.name in ("undo", "redo"):
             patch = {name: new for name, (_, new) in action.changes.items()}
+            loads_surfaces = "surfaces" in patch or "calc_mode" in patch  # a page that changes its mode drops its files
+            if loads_surfaces:
+                patch["surfaces"] = chat.workspace.values()["surfaces"]
             socketio.emit("workspace_state_patch", {"changes": patch}, to=chat.id)
+            if loads_surfaces:
+                send_surfaces(chat, chat.id)
         store.save(chat)
 
     store = ChatStore(database, on_change)
@@ -216,6 +301,7 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
                 "chat_on": True, "workspace_id": chat.id, "settings": chat.workspace.values(),
                 "conversation_id": chat.conversation_id, "turns": chat.turns,
             })
+            send_surfaces(chat, http_request.sid)  # a reloaded page has lost them
 
     @on("ui_action", UiAction)
     def ui_action(request: UiAction) -> None:
@@ -244,10 +330,11 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
                 "status": "thinking", "changes": [], "files": [],
             })
             chat.workspace.user_fields = set()
+            chat.page = http_request.sid
             store.save(chat)
             send_event(chat, "status", state="thinking")
             loop = asyncio.new_event_loop()
-            chat.running = loop.create_task(_answer(config, chat, message.text))
+            chat.running = loop.create_task(_answer(config, chat, PageEngine(chat), message.text))
             Thread(target=run, args=(chat, chat.running), daemon=True).start()
 
     @on("chat_cancel", ChatCancel)
@@ -269,6 +356,11 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
             else:
                 end = {"status": "failed", "error": str(error) if isinstance(error, LLMError) else FAILED}
                 logger.error("[CHAT] a turn failed: %s", type(error).__name__)
+        # A stopped turn can leave its build_lattice task behind.
+        if tasks := asyncio.all_tasks(loop):
+            for left in tasks:
+                left.cancel()
+            loop.run_until_complete(asyncio.wait(tasks))
         places.release()
         with chat.workspace.lock:
             chat.running = chat.workspace.user_fields = None
@@ -306,10 +398,14 @@ def _store_edit(workspace: Workspace, edit: Edit) -> None:
     workspace.change("ui", "edit", lattice, apply_viewer_change(workspace.viewer, ViewerChange(**viewer)))
 
 
-async def _answer(config: LLMConfig, chat: Chat, text: str) -> Turn:
+async def _answer(config: LLMConfig, chat: Chat, engine: Engine, text: str) -> Turn:
     """Run one turn of the agent on this workspace."""
     failure = None
-    async with Client(make_server(chat.workspace)) as client:
+    server = make_server(chat.workspace)
+    register_surface_tools(server, chat.workspace)
+    # The page is asked in this turn's event loop, so a build cannot go on into the next turn.
+    register_engine_tools(server, chat.workspace, engine, has_time_limit=False)
+    async with Client(server) as client:
         try:
             return await run_turn(config, client, chat.history, text)
         except LLMError as error:  # caught here, because the client wraps errors that leave it

@@ -36,8 +36,8 @@ class FakeEngine:
         self.built = state
         return 12
 
-    def export(self, file_type):
-        return f"lattice.{file_type}"
+    async def export(self, file_type, state):
+        return self.built and (f"lattice.{file_type}", self.built == state)
 
 
 def drive(engine, steps, workspace=None):

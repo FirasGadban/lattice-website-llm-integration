@@ -67,7 +67,7 @@ export interface TileOBJResult {
   timings: Timings;
 }
 
-/** Emitted by calculate — full lattice result with download token. */
+/** Emitted by calculate — full lattice result with download token (empty for a silent preview). */
 export interface ModelOBJResult {
   kind: 'model_obj';
   filename: string;
@@ -78,6 +78,8 @@ export interface ModelOBJResult {
   args_echo?: CalculateArgs;
   /** Paths (server-side) to the original surface file(s) this calculation used. */
   saved_input_paths?: string[];
+  /** The request's own `silent` flag. */
+  silent?: boolean;
 }
 
 export type ResultPayload = TileOBJResult | ModelOBJResult;
@@ -105,6 +107,8 @@ export interface QueueRejectedPayload {
 export interface ErrorPayload {
   /** normalised message (from either `msg` or `message` field) */
   message: string;
+  /** Set when a silent preview failed, not the user's own calculation. */
+  silent?: boolean;
 }
 
 // ─── update event (server → client) ─────────────────────────────────────────
@@ -167,6 +171,19 @@ export interface ExportReadyPayload {
   download_token: string;
   file_type: 'obj' | 'igs';
   /** False when the settings changed after the build. */
+  is_current: boolean;
+}
+
+/** How the build that the chat asked for ended. 'rejected' means that it did not start. */
+export interface BuildAnswer {
+  status: 'done' | 'failed' | 'rejected';
+  message?: string;
+}
+
+/** The last finished build on the page, if any. */
+export interface ExportAnswer {
+  download_token: string | null;
+  /** Whether that build matches the settings and files on the page. */
   is_current: boolean;
 }
 

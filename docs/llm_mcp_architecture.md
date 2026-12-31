@@ -122,7 +122,7 @@ A failure while recording a GUI action is logged and never blocks the GUI. The n
 
 Applying a patch uses React's existing paths:
 
-- A new surface is handled like an upload: the server sends the file, then React converts it and requests the shape preview.
+- A new sample surface is handled like an upload: the server sends the file, then React converts it and requests the shape preview.
 - A new extrusion length already triggers the shape preview.
 - A tile change calls the existing `calculateTile`.
 
@@ -212,7 +212,7 @@ With the default diagonal tile, this limits grading to 2.0, although the slider 
 
 - **LLM actions** that would break a rule are refused and change nothing.
 - **GUI actions** are stored, because the user may be halfway through an edit, and are listed in `build_blockers`.
-- **Builds** are refused while a rule is broken, whoever started them.
+- **Builds that the chat starts** are refused while a rule is broken. Calculate works as before.
 
 ### 4.3 Action record
 
@@ -268,7 +268,7 @@ A short list works better for small local models, so one tool sets all geometry 
 | :--- | :--- | :--- |
 | `get_workspace` | none | Current state, blockers, build status and queue length |
 | `get_history` | `limit?`, `source?` | Recent actions from both sources |
-| `list_surfaces` | `calc_mode?` | Samples and this workspace's uploads, with IDs |
+| `list_surfaces` | `calc_mode?` | Samples, with IDs |
 | `configure_lattice` | any geometry fields, including `surfaces` | Sets one or many fields as **one action and one undo step**. All or nothing |
 | `set_viewer` | any viewer fields | Colours, shading, camera |
 | `reset_workspace` | `scope`: `viewer` or `all` | Back to defaults |
@@ -280,6 +280,8 @@ A short list works better for small local models, so one tool sets all geometry 
 **Order inside `configure_lattice`:** mode, then surfaces, then everything else. "Revolve RevolveSrf" is therefore one call.
 
 **Waiting for a build:** `calculate_lattice` returns `done`, `failed`, `rejected` or `running`. A DLL call cannot be interrupted, so after 120 seconds the tool returns `running` and the build continues. The result still reaches the browser, and the agent says the build is in progress.
+
+**In the website chat**, the page builds and exports with the same functions as its Calculate and Export buttons, so the results are the same. The tool waits for the end of the build without a time limit, and never returns `running`. It fails if the page is closed.
 
 ### 5.2 MCP resources (3)
 
@@ -306,12 +308,14 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 | → browser | `surface_loaded` | `{slot, surface_id, name, igs_b64}` |
 | → browser | `chat_event` | `{conversation_id, message_id, type, ...}` with type `status`, `action`, `delta`, `done` or `error` |
 | → browser | `export_ready` | `{download_token, file_type, is_current}` |
+| → browser | `build_request` | none. The page runs Calculate and acknowledges at the end with `{status, message?}`: `done`, `failed`, or `rejected` if the build did not start |
+| → browser | `export_request` | none. Acknowledged with `{download_token, is_current}` of the last finished build, or a `null` token |
 
 `chat_event` fields, by type. The browser code is `react_frontend/src/api/types.ts`:
 
 | Type | Fields | Notes |
 | :--- | :--- | :--- |
-| `status` | `state`: `thinking` (`building` comes with the engine tools) | Sent as soon as a message arrives. The browser learns the ID of a new conversation from it, and can only cancel after that. |
+| `status` | `state`: `thinking` or `building` | Sent as soon as a message arrives. The browser learns the ID of a new conversation from it, and can only cancel after that. |
 | `action` | `action_id`, `changes`: list of `{field, from, to}` | Field names from `Workspace.values()` |
 | `delta` | `text` | Optional: a piece of the reply |
 | `done` | `text`, `cancelled?` | The whole reply. After `chat_cancel`, `cancelled` is true and `text` may be empty. |
@@ -322,7 +326,7 @@ Socket.IO is already forwarded by nginx, so no new route is needed.
 `workspace_state_patch` and `surface_loaded`, as the browser code expects them:
 
 - `changes` maps each changed setting to its new value, without the sizes of other tiles. The server sends it after each change by the model, and after undo and redo.
-- A patch with `surfaces` clears every loaded surface. Afterwards, the server sends one `surface_loaded` for each surface in the list, including those that stay. This also applies to undo, redo and reset.
+- A patch with `surfaces` clears every loaded surface. Afterwards, the server sends one `surface_loaded` for each surface in the list, including those that stay. This also applies to undo, redo and reset. After `workspace_opened`, the server sends the files again, because a reloaded page has lost them. A page that did not lose them ignores them.
 - `slot` is 0 or 1. `name` is the file name, ending in `.igs`.
 - The server sends no patch for `set_fields`, because the browser already has those values.
 
@@ -345,10 +349,10 @@ If the model fails mid-turn, completed actions remain and the user is told which
 
 | Source | How it gets a `surface_id` |
 | :--- | :--- |
-| **Upload** | The browser already posts each file to `/convert_igs_to_obj`. With an added `workspace_id` field, the server also saves the file and returns its ID. |
+| **Upload** | None. The file stays in the page, and the page builds with it. After a reload, the user uploads it again, as before the chat. |
 | **Sample** | Fixed ID such as `sample:DiskSimpleSrf`. When used, the server sends the file to the browser with `surface_loaded`. |
 
-Paths are never accepted from the browser or the model, only IDs. Identical uploads are stored once.
+Paths are never accepted from the browser or the model, only IDs. A file must hold one surface. The engine refuses to build a file with several, and the chat says why.
 
 **Sample compatibility** is written down in `lattice_ai/surface_tools.py`, because the files have no mode tags. Checked by building every sample:
 
@@ -368,7 +372,6 @@ Paths are never accepted from the browser or the model, only IDs. Identical uplo
 | Data | Where | Kept for |
 | :--- | :--- | :--- |
 | State, chats, actions | SQLite, `llm_data/lattice.db` | 7 days after last use |
-| Uploaded surfaces | `llm_data/surfaces/<workspace>/` | Same |
 | Built files | `last_results/<token>/`, unchanged | Until disconnect or the next build |
 
 Git ignores `llm_data/`.
@@ -381,16 +384,16 @@ All changes to payloads are additive, so the current frontend keeps working.
 
 | # | Where | Change | Why |
 | :-: | :--- | :--- | :--- |
-| 1 | `main.py`: `result`, `update`, `error` | Add `silent` and `build_id` | `result` does not say whether it is a preview. The browser counts its own requests, and a preview dropped because Lane B was busy leaves that count wrong. A chat build could then be shown as a preview. |
-| 2 | `main.py`: `_finish_calculate` | Silent previews no longer create a download token or delete the last build | Today, build → change extrusion length → export fails with a 404. This affects the current site too. |
-| 3 | `main.py`: `handle_calculate` | Apply the safety rules to real builds | The GUI can crash the server with the same values. |
-| 4 | `main.py`: build path | Optional completion callback, called on success, failure and cancellation | `enqueue` only returns true or false, so nothing can tell when a build ends. |
-| 5 | `main.py`: `/convert_igs_to_obj` | Optional `workspace_id`; return `surface_id` | Uploads reach the server's storage only on Calculate today. |
+| 1 | `main.py`: `result`, `error` | Add `silent` | `result` did not say whether it is a preview. The browser counted its own requests, and a preview dropped because Lane B was busy left that count wrong. A build could then be shown as a preview. |
+| 2 | `main.py`: `_finish_calculate` | Silent previews no longer create a download token or delete the last build | Build → change extrusion length → export failed with a 404, also without the chat. |
+| 3 | `main.py`: `handle_calculate` | None. Only the chat refuses unsafe values | Calculate must work as before. It can still crash the server with these values. |
+| 4 | `ToolPage.tsx` | Answer `build_request` and `export_request` | The chat builds and exports with the page's own functions. |
+| 5 | `main.py`: `/convert_igs_to_obj` | None | The page builds, so the server does not need to store uploads. |
 | 6 | `main.py`: startup | Create the `llm_core` services and register their events | |
-| 7 | `ToolPage.tsx` | Route results by `silent`; send `ui_action`; apply patches; show safety-rule errors | |
+| 7 | `ToolPage.tsx` | Route results by `silent`; send `ui_action`; apply patches | |
 | 8 | `ToolPage.tsx` | Keep the chat panel outside the area frozen during a build | The page is made `inert` while calculating. |
 
-Changes 1–3 also fix existing problems and can be delivered and tested before any LLM work. GUI users will see one difference: unsafe grading combinations show a message instead of being sent to the DLL.
+Changes 1 and 2 also fix existing problems without the chat.
 
 **DLL rules stay as they are:** builds go through Lane A and previews through Lane B. The agent never calls the DLL directly.
 
