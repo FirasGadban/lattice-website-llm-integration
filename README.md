@@ -183,14 +183,16 @@ kill -9 <PID>
 
 ## Chat Model (optional)
 
-The site works without this. The chat needs a language model, which can run in one of two places. For now the chat runs in the terminal; the chat on the website is not connected to a model yet.
+The site works without this. The chat needs a language model, which can run in one of two places.
 
 Copy `.env.local.example` to `.env.local`, and fill in the lines for one of them:
 
 - **OpenRouter (cloud):** add your API key.
 - **Your own Windows PC:** follow [Run a local model](docs/local_model.md). We use Muse Glimmer 1.5 30B, which needs an NVIDIA card with about 21 GB of free memory.
 
-Then start the chat from the repo root:
+Then restart `python main.py`. The tool page opens with the chat when the server has a model, and without it otherwise. The chat can change the settings and the view, but it cannot load surfaces or build yet.
+
+To chat in the terminal instead, without the website:
 
 ```bash
 python -m lattice_ai.chat

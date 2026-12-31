@@ -12,7 +12,7 @@ Serves on `http://localhost:5003` by default (set `BACKEND_PORT` in the root `.e
 
 Use the `.venv` virtual environment (Python 3.13). Install dependencies:
 ```bash
-pip install flask flask-socketio simple-websocket numpy python-dotenv
+pip install -r requirements.txt
 ```
 
 ## Testing
@@ -111,7 +111,7 @@ npm install
 npm run dev   # http://localhost:5173
 ```
 
-**Chat panel:** off by default (`VITE_CHAT=off` in `react_frontend/.env`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "export", "surface" or Hebrew play different samples (`src/api/fakeChat.ts`).
+**Chat panel:** shown when the backend has a model (`LLM_*` in the root `.env.local`, see `docs/local_model.md`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "export", "surface" or Hebrew play different samples (`src/api/fakeChat.ts`).
 
 **Storybook** (component development / visual testing):
 ```bash
@@ -168,6 +168,7 @@ Every component in `components/ui/` has a `.stories.tsx` file alongside it.
 |------|---------|
 | `types.ts` | All payload interfaces (`CalculatePayload`, `ResultPayload`, `TileType`, etc.) |
 | `socketClient.ts` | `LatticeSocketClient` class — wraps all Socket.IO events behind typed methods; call `getLatticeSocket()` for the shared singleton |
+| `workspace.ts` | `WorkspaceSync`: keeps the settings on the page and in the chat's workspace the same, and sends the chat messages |
 | `fakeChat.ts` | `createFakeChat()`: sample chat backend with the same methods as `LatticeSocketClient` |
 | `httpClient.ts` | `downloadResults(token)` — POSTs the download token and triggers a browser file save |
 | `index.ts` | Barrel export — import everything from `'../api'` |
