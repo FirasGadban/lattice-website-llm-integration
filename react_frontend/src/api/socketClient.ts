@@ -15,6 +15,9 @@ import type {
   ExportReadyPayload,
   WorkspacePatchPayload,
   SurfaceLoadedPayload,
+  Ack,
+  UiActionPayload,
+  WorkspaceOpenedPayload,
 } from './types';
 
 // ─── Raw server-emitted shapes (before normalisation) ────────────────────────
@@ -41,6 +44,9 @@ type ErrorHandler = (payload: ErrorPayload) => void;
 type LogHandler = (line: LogLine) => void;
 type ConnectHandler = () => void;
 type DisconnectHandler = (reason: string) => void;
+
+const ACK_TIMEOUT_MS = 5000;
+const NO_ANSWER = 'The server did not answer. Check your connection and try again.';
 
 // ─── LatticeSocketClient ──────────────────────────────────────────────────────
 
@@ -84,8 +90,17 @@ export class LatticeSocketClient {
     this.socket.emit('calculate_tile', payload);
   }
 
-  sendChatMessage(payload: ChatMessagePayload): void {
-    this.socket.emit('chat_message', payload);
+  /** Without an ID the server makes a new workspace. onWorkspaceOpened() gets the answer. */
+  openWorkspace(workspaceId?: string): void {
+    this.socket.emit('workspace_open', { workspace_id: workspaceId });
+  }
+
+  sendUiAction(payload: UiActionPayload): Promise<Ack> {
+    return this.request('ui_action', payload);
+  }
+
+  sendChatMessage(payload: ChatMessagePayload): Promise<Ack> {
+    return this.request('chat_message', payload);
   }
 
   cancelChat(conversationId: string): void {
@@ -147,6 +162,11 @@ export class LatticeSocketClient {
     return () => this.socket.off('queue_rejected', handler);
   }
 
+  onWorkspaceOpened(handler: (payload: WorkspaceOpenedPayload) => void): () => void {
+    this.socket.on('workspace_opened', handler);
+    return () => this.socket.off('workspace_opened', handler);
+  }
+
   onChatEvent(handler: (event: ChatEvent) => void): () => void {
     this.socket.on('chat_event', handler);
     return () => this.socket.off('chat_event', handler);
@@ -171,6 +191,16 @@ export class LatticeSocketClient {
 
   private resultHandlers = new Set<ResultHandler>();
 
+  /** Fails at once when offline. Socket.IO would keep the request and send it much later. */
+  private async request(event: string, payload: object): Promise<Ack> {
+    if (!this.socket.connected) return { error: NO_ANSWER };
+    try {
+      return await this.socket.timeout(ACK_TIMEOUT_MS).emitWithAck(event, payload);
+    } catch {
+      return { error: NO_ANSWER };
+    }
+  }
+
   private handleRawResult(raw: RawResult): void {
     const payload: ResultPayload = raw.kind === 'model_obj'
       ? {
@@ -192,11 +222,6 @@ export class LatticeSocketClient {
     this.resultHandlers.forEach((h) => h(payload));
   }
 }
-
-/** The part of the client that the chat uses, so a fake can stand in for it. */
-export type ChatBackend = Pick<LatticeSocketClient,
-  | 'sendChatMessage' | 'cancelChat' | 'onChatEvent' | 'onExportReady'
-  | 'onWorkspacePatch' | 'onSurfaceLoaded'>;
 
 // ─── Singleton ────────────────────────────────────────────────────────────────
 

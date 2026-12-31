@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { chatReducer, EMPTY_CHAT, isRunning, type ChatState } from '../chat'
 import { createFakeChat } from '../../api/fakeChat'
-import type { ChatEventBody } from '../../api/types'
+import type { ChatEventBody, WorkspaceOpenedPayload } from '../../api/types'
 
 const send = (state: ChatState, id: string) => chatReducer(state, { type: 'send', id, text: 'hello' })
 const receive = (state: ChatState, id: string, ...bodies: ChatEventBody[]) =>
@@ -40,6 +40,21 @@ describe('chatReducer', () => {
 
     const second = send(failed, 'm2')
     expect(receive(second, 'm1', { type: 'delta', text: 'late' })).toBe(second)
+  })
+
+  it('shows the stored conversation after a reload, or none when the chat is off', () => {
+    const turns = send(EMPTY_CHAT, 'm1').turns
+    const answer: WorkspaceOpenedPayload = { chat_on: true, workspace_id: 'w', settings: {}, conversation_id: 'c1', turns }
+    expect(chatReducer(EMPTY_CHAT, { type: 'open', answer })).toEqual({ isOn: true, conversationId: 'c1', turns })
+    expect(chatReducer(EMPTY_CHAT, { type: 'open', answer: { chat_on: false } }).isOn).toBe(false)
+  })
+
+  it('keeps a message that never reached the server when the connection returns', () => {
+    const answer: WorkspaceOpenedPayload = { chat_on: true, workspace_id: 'w', settings: {}, conversation_id: null, turns: [] }
+    const failed = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'error', message: 'No answer' })
+    expect(chatReducer(failed, { type: 'open', answer }).turns).toEqual(failed.turns)
+    const done = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'done', text: 'Hi' })
+    expect(chatReducer(done, { type: 'open', answer }).turns).toEqual([])
   })
 
   it('refuses a second message while one is running', () => {

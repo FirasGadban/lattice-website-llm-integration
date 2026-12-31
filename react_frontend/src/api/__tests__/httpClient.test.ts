@@ -80,13 +80,23 @@ describe('convertIgsToObj()', () => {
     const file = new File(['igs-bytes'], 'part.igs')
     const result = await convertIgsToObj(file, 0.5)
 
-    expect(result).toBe('b2JqLWJ5dGVz')
+    expect(result.objB64).toBe('b2JqLWJ5dGVz')
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
     expect(url).toMatch(/\/convert_igs_to_obj$/)
     expect(init.method).toBe('POST')
     const form = init.body as FormData
     expect((form.get('file') as File).name).toBe('part.igs')
     expect(form.get('tolerance')).toBe('0.5')
+    expect(form.has('workspace_id')).toBe(false)
+  })
+
+  it('sends the workspace ID in the body and returns the surface ID', async () => {
+    fetchSpy.mockResolvedValue(new Response('{"obj_b64":"","surface_id":"s1"}', { status: 200 }))
+
+    expect((await convertIgsToObj(new File(['x'], 'part.igs'), 0.5, 'w1')).surfaceId).toBe('s1')
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect((init.body as FormData).get('workspace_id')).toBe('w1')
+    expect(url).not.toContain('w1')
   })
 
   it('throws with the server-provided error message on a non-ok status', async () => {

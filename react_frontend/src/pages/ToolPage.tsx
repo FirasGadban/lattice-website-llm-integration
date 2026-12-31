@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { IoOptionsOutline } from 'react-icons/io5'
+import { IoArrowRedoOutline, IoArrowUndoOutline, IoOptionsOutline } from 'react-icons/io5'
 import { Banner } from '../components/ui/Banner'
 import { Footer } from '../components/ui/Footer'
 import { LatticeMenu } from '../components/ui/LatticeMenu'
@@ -13,6 +13,7 @@ import { ViewerScene } from '../components/ViewerScene'
 import type { MeshLayer, ViewerSceneHandle, CameraSnapshot } from '../components/ViewerScene'
 import { getLatticeSocket } from '../api/socketClient'
 import { createFakeChat, downloadSample } from '../api/fakeChat'
+import { WorkspaceSync } from '../api/workspace'
 import { computeDisplayedLayers } from '../lib/displayedLayers'
 import { downloadResults, convertIgsToObj, logCalculation } from '../api/httpClient'
 import { meshTextToGzB64, useObjBlobUrl } from '../lib/obj'
@@ -34,7 +35,7 @@ import {
   type ShadingMode,
 } from '../lib/parameters'
 import { CALC_MODE_DEFS, TESSELLATION_TOLERANCE, TILE_DEFS, type CalcMode, type TileType } from '../calculation_params'
-import type { CalculateArgs, SurfaceLoadedPayload, ValidationError, WorkspaceChanges } from '../api/types'
+import type { CalculateArgs, ExportReadyPayload, SurfaceLoadedPayload, ValidationError, WorkspaceChanges } from '../api/types'
 
 /* ─── IGS conversion utility ─── */
 
@@ -42,10 +43,13 @@ import type { CalculateArgs, SurfaceLoadedPayload, ValidationError, WorkspaceCha
  * Sends a .igs file to the server's convert_igs_to_obj endpoint for preview
  * purposes, and also returns the original IGS bytes (base64) so the caller
  * can resend them at Calculate time — the backend no longer persists
- * uploaded files between requests.
+ * uploaded files between requests. Pass the workspace ID only for a new upload.
  */
-async function convertIgsFile(file: File, tolerance: number): Promise<{ objFile: File; igsB64: string }> {
-  const [objB64, igsB64, ...rest] = await Promise.all([convertIgsToObj(file, tolerance), fileToBase64(file)])
+async function convertIgsFile(
+  file: File, tolerance: number, workspaceId?: string,
+): Promise<{ objFile: File; igsB64: string; surfaceId?: string }> {
+  const [{ objB64, surfaceId }, igsB64, ...rest] =
+    await Promise.all([convertIgsToObj(file, tolerance, workspaceId), fileToBase64(file)])
   if (import.meta.env.DEV) {
     console.log("rest:", rest)
   }
@@ -54,7 +58,7 @@ async function convertIgsFile(file: File, tolerance: number): Promise<{ objFile:
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   const objName = file.name.replace(/\.igs$/i, '.obj')
   const objFile = new File([bytes], objName, { type: 'application/octet-stream' })
-  return { objFile, igsB64 }
+  return { objFile, igsB64, surfaceId }
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -71,8 +75,10 @@ function fileToBase64(file: File): Promise<string> {
 
 /* ─── Chat ─── */
 
-const isChatOn = import.meta.env.VITE_CHAT === 'fake'
-const chatBackend = createFakeChat()
+const isFakeChat = import.meta.env.VITE_CHAT === 'fake'
+
+const downloadChatFile = ({ download_token, file_type }: ExportReadyPayload) =>
+  isFakeChat ? downloadSample() : downloadResults(download_token, file_type)
 
 /* ─── ToolPage ─── */
 
@@ -81,6 +87,8 @@ export function ToolPage() {
   // Below this width the three panels stack vertically (phones / narrow tablets).
   const isNarrow = useMediaQuery('(max-width: 900px)')
   const socket = getLatticeSocket()
+  // One for each visit: the page forgets its settings when the user leaves it, and gets them back from the server.
+  const [workspace] = React.useState(() => new WorkspaceSync(isFakeChat ? createFakeChat() : socket))
 
   /* ── UI state ── */
   const [cameraMode, setCameraMode]               = React.useState<'perspective' | 'orthographic'>(DEFAULT_CAMERA_MODE)
@@ -182,6 +190,9 @@ export function ToolPage() {
   /* ── Second file slot for ruling mode ── */
   const [uploadedFile2, setUploadedFile2] = React.useState<File | null>(null)
   const [uploadedIgsB64_2, setUploadedIgsB64_2] = React.useState<string | null>(null)
+
+  /* ── The server's names for the loaded surfaces, for the chat ── */
+  const [surfaceIds, setSurfaceIds] = React.useState<string[]>([])
 
   /* ── Tessellation tolerance + original IGS file references for re-conversion ── */
   const [igsConversionTolerance, setIgsConversionTolerance] = React.useState<number>(TESSELLATION_TOLERANCE.default)
@@ -502,6 +513,7 @@ export function ToolPage() {
     setDownloadToken(null)
     setMacroShapeGzB64(null)
     setDisplayedLayers([])
+    setSurfaceIds([])
     setCalcMode(mode)
   }, [])
 
@@ -531,12 +543,14 @@ export function ToolPage() {
       setOriginalIgsFile2(null)
       setMacroShapeGzB64(null)
       setDownloadToken(null)
+      setSurfaceIds([])
       return
     }
 
     setViewerResetKey('file-' + Date.now())
     try {
-      const results = await Promise.all(files.map(f => convertIgsFile(f, igsConversionTolerance)))
+      const results = await Promise.all(files.map(f => convertIgsFile(f, igsConversionTolerance, workspace.workspaceId)))
+      setSurfaceIds(results.flatMap(({ surfaceId }) => surfaceId ?? []))
       setOriginalIgsFile(files[0])
       setUploadedFile(results[0].objFile)
       setUploadedIgsB64(results[0].igsB64)
@@ -546,7 +560,7 @@ export function ToolPage() {
         setUploadedIgsB64_2(results[1].igsB64)
       }
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Failed to convert IGS file') }
-  }, [calcMode, igsConversionTolerance])
+  }, [calcMode, igsConversionTolerance, workspace])
 
   /* ── Clear handlers ── */
   const handleClear1 = React.useCallback(() => {
@@ -557,6 +571,7 @@ export function ToolPage() {
     setMacroShapeGzB64(null)
     setResultGzB64(null)
     setDownloadToken(null)
+    setSurfaceIds([])
   }, [])
 
   const handleClear2 = React.useCallback(() => {
@@ -565,6 +580,7 @@ export function ToolPage() {
     setUploadedIgsB64_2(null)
     setOriginalIgsFile2(null)
     setMacroShapeGzB64(null)
+    setSurfaceIds([])
   }, [])
 
   /* ── Changes from the chat ──
@@ -584,6 +600,7 @@ export function ToolPage() {
       // Both slots go, also when one surface stays: an old and a new one together can crash the engine.
       handleClear1()
       handleClear2()
+      apply(changes.surfaces, setSurfaceIds)
       // The handlers above forget the previews still on their way, which would then count as real builds.
       pendingMacroCountRef.current = pendingPreviews
     }
@@ -636,11 +653,23 @@ export function ToolPage() {
     }
   }, [igsConversionTolerance])
 
-  React.useEffect(() => {
-    const offPatch = chatBackend.onWorkspacePatch(({ changes }) => applyChatChanges(changes))
-    const offSurface = chatBackend.onSurfaceLoaded(loadChatSurface)
-    return () => { offPatch(); offSurface() }
-  }, [applyChatChanges, loadChatSurface])
+  React.useEffect(() => workspace.onWorkspacePatch(applyChatChanges), [workspace, applyChatChanges])
+  React.useEffect(() => workspace.onSurfaceLoaded(loadChatSurface), [workspace, loadChatSurface])
+
+  /* ── The settings by their names on the server ── */
+  const settings = React.useMemo((): WorkspaceChanges => ({
+    calc_mode: calcMode, surfaces: surfaceIds, extrude_length: extrudeLength,
+    nt1, nt2, nt3, g1, g2,
+    tile_type: tileType,
+    ...Object.fromEntries(TILE_DEFS[tileType].sliders.map(({ field }, i) => [field, tileSliderValues[i]])),
+    mesh_color: meshColor, background_color: backgroundColor,
+    shading_mode: shadingMode, specular_gray: specularGray, shininess,
+    camera_mode: cameraMode,
+  }), [calcMode, surfaceIds, extrudeLength, nt1, nt2, nt3, g1, g2, tileType, tileSliderValues,
+    meshColor, backgroundColor, shadingMode, specularGray, shininess, cameraMode])
+  React.useLayoutEffect(() => workspace.setPage(settings), [workspace, settings])
+
+  const handleTravel = async (type: 'undo' | 'redo') => setErrorMsg((await workspace.travel(type)).error ?? null)
 
   /* ── Calculate ── */
   const handleCalculate = React.useCallback(async () => {
@@ -740,7 +769,9 @@ export function ToolPage() {
   }, [uploadedFile, uploadedFile2, originalIgsFile, handleClear1, handleClear2])
 
   /* ── Chat ── */
-  const chat = useChat(chatBackend)
+  const chat = useChat(workspace)
+  const isChatOn = chat.isOn
+  React.useEffect(() => workspace.start(), [workspace])  // after all the effects that listen
   const [isManual, setIsManual] = React.useState(false)
   const [showSettings, setShowSettings] = React.useState(false)
   const isChatStarted = isManual || chat.turns.length > 0
@@ -803,7 +834,7 @@ export function ToolPage() {
   return (
     <div className={!isChatOn ? undefined : isChatStarted ? 'chat-layout is-working' : 'chat-layout'}>
       {/* Outside the wrapper below, so that the chat stays usable during a build. */}
-      {isChatOn && isChatStarted && <ChatPanel {...composerProps} turns={chat.turns} onDownload={downloadSample} />}
+      {isChatOn && isChatStarted && <ChatPanel {...composerProps} turns={chat.turns} onDownload={downloadChatFile} />}
       <div ref={appContentRef} className={isChatOn ? 'chat-page' : undefined} style={isChatOn ? undefined : pageStyle}>
       <Banner onClick={() => navigate('/')}/>
 
@@ -834,15 +865,23 @@ export function ToolPage() {
               onExportIgs={handleExportIgs}
             />
             {isChatOn && (
-              <button
-                type="button"
-                className="chat-settings-toggle"
-                aria-expanded={showSettings}
-                aria-controls="lattice-settings"
-                onClick={() => setShowSettings(isOpen => !isOpen)}
-              >
-                <IoOptionsOutline size={18} aria-hidden="true" />Settings
-              </button>
+              <div className="chat-actions">
+                <button type="button" className="chat-tool" aria-label="Undo" title="Undo" onClick={() => handleTravel('undo')}>
+                  <IoArrowUndoOutline size={18} aria-hidden="true" />
+                </button>
+                <button type="button" className="chat-tool" aria-label="Redo" title="Redo" onClick={() => handleTravel('redo')}>
+                  <IoArrowRedoOutline size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="chat-tool"
+                  aria-expanded={showSettings}
+                  aria-controls="lattice-settings"
+                  onClick={() => setShowSettings(isOpen => !isOpen)}
+                >
+                  <IoOptionsOutline size={18} aria-hidden="true" />Settings
+                </button>
+              </div>
             )}
           </div>
 

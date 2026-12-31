@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { openManualPage } from './manual-page';
 
 test('clicking Make Lattice without an uploaded file shows a visible error', async ({ page }) => {
-  await page.goto('/tool');
+  await openManualPage(page);
   await page.getByRole('button', { name: 'Make Lattice' }).click();
 
   const alert = page.getByRole('alert');

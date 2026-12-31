@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import type { ChatBackend } from '../../api/socketClient'
+import type { ChatBackend } from '../../api/workspace'
 import { createFakeChat } from '../../api/fakeChat'
 import { isRunning, useChat, type ChatTurn } from '../../lib/chat'
 import { ChatPanel, ChatStart } from './ChatPanel'

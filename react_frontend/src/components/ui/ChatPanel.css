@@ -10,9 +10,10 @@
 .chat-page > .footer { grid-area: footer; }
 .chat-work { grid-area: work; display: flex; min-width: 0; min-height: 0; background: #e3e3e3; }
 
-.chat-settings-toggle { flex: none; display: flex; align-items: center; gap: 8px; height: 42px; margin-left: 11px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--bg-primary); color: var(--text-base); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15); cursor: pointer; font: 600 12px/1 var(--font-body); }
-.chat-settings-toggle:hover { background: #f1f2f6; }
-.chat-settings-toggle[aria-expanded='true'] { background: var(--navy-primary); color: #fff; }
+.chat-actions { flex: none; align-self: flex-start; display: flex; gap: 8px; margin-left: 11px; }
+.chat-tool { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--bg-primary); color: var(--text-base); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15); cursor: pointer; font: 600 12px/1 var(--font-body); }
+.chat-tool:hover { background: #f1f2f6; }
+.chat-tool[aria-expanded='true'] { background: var(--navy-primary); color: #fff; }
 .chat-settings { flex: none; width: 332px; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px 16px 16px 0; scrollbar-width: thin; }
 .chat-settings[hidden] { display: none; }
 /* The menus set their own width and scrolling inline. Here the column scrolls as one. */
@@ -82,7 +83,7 @@
 @keyframes chat-dot { from { opacity: 0.2; } }
 .chat-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.chat-start button:focus-visible, .chat-panel button:focus-visible, .chat-panel summary:focus-visible, .chat-log:focus-visible, .chat-settings-toggle:focus-visible { outline: 2px solid var(--blue-bright) !important; outline-offset: 2px; }
+.chat-start button:focus-visible, .chat-panel button:focus-visible, .chat-panel summary:focus-visible, .chat-log:focus-visible, .chat-tool:focus-visible { outline: 2px solid var(--blue-bright) !important; outline-offset: 2px; }
 
 @media (max-width: 1320px) {
   .chat-layout.is-working { grid-template-columns: 340px minmax(0, 1fr); }
@@ -96,7 +97,7 @@
   .chat-layout.is-working { --banner-scale: 0.36; grid-template: 'banner' auto 'work' auto 'chat' 1fr / minmax(0, 1fr); }
   .chat-layout.is-working .footer { display: none; }
   .chat-work { position: relative; flex-direction: column; }
-  .chat-settings-toggle { position: absolute; top: 20px; right: 20px; }
+  .chat-actions { position: absolute; top: 20px; right: 20px; }
   .chat-settings { width: 100%; box-sizing: border-box; padding: 0 12px 14px; overflow: visible; }
   .chat-start { justify-content: flex-start; padding: 28px 14px; gap: 18px; }
   .chat-start h1 { font-size: 30px; }

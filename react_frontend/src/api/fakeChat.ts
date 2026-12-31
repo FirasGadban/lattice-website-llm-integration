@@ -1,5 +1,5 @@
-import type { ChatBackend } from './socketClient'
-import type { ChatEvent, ChatEventBody, ExportReadyPayload, SurfaceLoadedPayload, WorkspacePatchPayload } from './types'
+import type { WorkspaceTransport } from './workspace'
+import type { ChatEvent, ChatEventBody, ExportReadyPayload, SurfaceLoadedPayload, WorkspaceOpenedPayload, WorkspacePatchPayload } from './types'
 import sampleIgs from '../assets/DiskSimpleSrf.igs?raw'
 import sampleObjUrl from '../assets/default_cross_tile.obj?url'
 
@@ -42,16 +42,24 @@ const SCRIPTS: [RegExp, Step[]][] = [
   ]],
 ]
 
-/** Replays sample answers with the events of the real server (issue #15 replaces it). */
-export function createFakeChat(stepMs = 120): ChatBackend {
+/** Replays sample answers with the events of the real server. */
+export function createFakeChat(stepMs = 120): WorkspaceTransport {
   const onEvent = new Set<(event: ChatEvent) => void>()
   const onFile = new Set<(file: ExportReadyPayload) => void>()
   const onPatch = new Set<(patch: WorkspacePatchPayload) => void>()
   const onSurface = new Set<(surface: SurfaceLoadedPayload) => void>()
+  const onOpened = new Set<(answer: WorkspaceOpenedPayload) => void>()
   let running: { timer: number; finish: () => void } | undefined
 
   return {
-    sendChatMessage({ conversation_id = 'fake', message_id, text }) {
+    connected: true,
+    onConnect: () => () => {},
+    openWorkspace() {
+      onOpened.forEach(handler =>
+        handler({ chat_on: true, workspace_id: 'fake', settings: {}, conversation_id: null, turns: [] }))
+    },
+    sendUiAction: async () => ({}),
+    async sendChatMessage({ conversation_id = 'fake', message_id, text }) {
       const emit = (step: ChatEventBody) =>
         onEvent.forEach(handler => handler({ ...step, conversation_id, message_id }))
       const steps: Step[] = [{ type: 'status', state: 'thinking' }, ...SCRIPTS.find(([pattern]) => pattern.test(text))![1]]
@@ -68,11 +76,16 @@ export function createFakeChat(stepMs = 120): ChatBackend {
         }
       }, stepMs)
       running = { timer, finish: () => emit({ type: 'done', text: '', cancelled: true }) }
+      return {}
     },
     cancelChat() {
       window.clearInterval(running?.timer)
       running?.finish()
       running = undefined
+    },
+    onWorkspaceOpened(handler) {
+      onOpened.add(handler)
+      return () => onOpened.delete(handler)
     },
     onChatEvent(handler) {
       onEvent.add(handler)
