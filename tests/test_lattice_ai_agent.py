@@ -79,9 +79,10 @@ def test_tool_call_changes_the_state_and_the_model_sees_the_result(model):
 
 
 def test_half_an_emoji_in_an_answer_is_replaced(model):
-    model.answers = [says("Done \ud83d") | {"reasoning": "\ud83d"}]
+    model.answers = [calls("bad\ud83d", {}), says("Done \ud83d") | {"reasoning": "\ud83d"}]
     turn = send(model)
     assert (turn.reply, turn.history[-1]["reasoning"]) == ("Done ?", "?")
+    assert "bad?" in turn.history[2]["content"]
 
 
 def test_text_answer_changes_nothing(model):
@@ -124,7 +125,7 @@ def test_next_turn_includes_the_conversation(model):
     assert sent == ["first", "first answer", "second"]
 
 
-def test_next_message_says_what_the_user_set_since_the_models_last_action(model):
+def test_next_message_says_what_the_user_set_after_the_model(model):
     workspace = Workspace()
     model.answers = [calls("set_parameters", {"changes": {"nt1": 2, "nt2": 3}}), says("Done.")]
     history = send(model, "more tiles", workspace).history
@@ -135,6 +136,22 @@ def test_next_message_says_what_the_user_set_since_the_models_last_action(model)
     workspace.change("llm", "set_parameters", lattice=workspace.lattice.model_copy(update={"nt2": 4}))
     send(model, "thanks", workspace, history)
     assert model.requests[-1]["messages"][-1]["content"] == "thanks"
+
+
+def test_the_note_keeps_old_changes_and_drops_the_sizes_of_other_tiles(model):
+    workspace = Workspace()
+    model.answers = [calls("set_parameters", {"changes": {"nt1": 2}}), says("Done.")]
+    history = send(model, "more tiles", workspace).history
+    sizes = LatticeState(nt1=7, tile={"tile_type": "diagonal", "center_size": 0.4})
+    for lattice in (sizes, LatticeState(nt1=7, tile={"tile_type": "cross", "outer_radius": 0.2})):
+        workspace.change("ui", "edit", lattice=lattice)
+    for shininess in range(12):
+        workspace.change("ui", "edit", viewer=workspace.viewer.model_copy(update={"shininess": shininess}))
+    workspace.change("llm", "set_parameters", lattice=workspace.lattice.model_copy(update={"nt2": 4}))
+    send(model, "more in X", workspace, history)
+    note = model.requests[-1]["messages"][-1]["content"]
+    assert '"nt1": 7' in note and '"tile_type": "cross"' in note
+    assert "center_size" not in note and "nt2" not in note
 
 
 def test_long_conversation_keeps_only_the_latest_whole_turns(model):
@@ -252,9 +269,10 @@ def test_config_hides_the_key_and_requires_it(monkeypatch, tmp_path):
     monkeypatch.setattr("lattice_ai.agent.ENV_FILE", tmp_path / ".env.local")
     monkeypatch.setenv("LLM_API_KEY", "secret-key")
     assert "secret-key" not in repr(LLMConfig.from_env())
-    monkeypatch.setenv("LLM_TIMEOUT", "60s")
-    with pytest.raises(LLMError, match="LLM_TIMEOUT"):
-        LLMConfig.from_env()
+    for timeout in ("60s", "0", "-5", "nan", "inf"):
+        monkeypatch.setenv("LLM_TIMEOUT", timeout)
+        with pytest.raises(LLMError, match="LLM_TIMEOUT"):
+            LLMConfig.from_env()
     monkeypatch.delenv("LLM_API_KEY")
     with pytest.raises(LLMError, match="LLM_API_KEY"):
         LLMConfig.from_env()

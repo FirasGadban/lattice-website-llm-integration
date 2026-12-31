@@ -71,8 +71,9 @@ def _add_setting_tools(server: MCPServer, workspace: Workspace) -> None:
     @server.tool()
     async def get_state() -> State:
         """Return the current lattice settings, the viewer settings and anything that blocks a build."""
-        blockers = safety_problems(workspace.lattice)
-        return State(lattice=workspace.lattice, viewer=workspace.viewer, build_blockers=blockers)
+        with workspace.lock:
+            blockers = safety_problems(workspace.lattice)
+            return State(lattice=workspace.lattice, viewer=workspace.viewer, build_blockers=blockers)
 
     @server.tool()
     async def set_parameters(changes: LatticeChange) -> Outcome:
@@ -95,7 +96,8 @@ def _add_history_tools(server: MCPServer, workspace: Workspace) -> None:
     @server.tool()
     async def get_history(limit: Limit = 10) -> list[Action]:
         """Return the latest actions, oldest first. Source "ui" is the user's own controls and "llm" is the chat."""
-        return list(workspace.actions)[-limit:]
+        with workspace.lock:
+            return list(workspace.actions)[-limit:]
 
     @server.tool()
     async def undo(steps: Steps = 1) -> Outcome:

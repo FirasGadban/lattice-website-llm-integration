@@ -1,5 +1,6 @@
 """Agent loop: lets any OpenAI-compatible model use the MCP tools."""
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,6 +9,8 @@ from typing import Any
 import openai
 from dotenv import load_dotenv
 from mcp import Client
+
+from lattice_ai.workspace import HISTORY_LIMIT
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env.local"
 MAX_ROUNDS = 10
@@ -64,7 +67,9 @@ class LLMConfig:
         try:
             timeout = float(os.environ.get("LLM_TIMEOUT", "60"))
         except ValueError:
-            raise LLMError("LLM_TIMEOUT must be a number of seconds.") from None
+            timeout = 0
+        if not 0 < timeout < math.inf:
+            raise LLMError("LLM_TIMEOUT must be a number of seconds above 0.")
         return cls(
             base_url=os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
             model=os.environ.get("LLM_MODEL", "nvidia/nemotron-3.5-lightning:free"),
@@ -102,11 +107,11 @@ async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, An
                 answer.content = answer.content or NO_REPLY
             message = _encodable(answer.model_dump(exclude_none=True))
             messages.append(message)
-            if not answer.tool_calls:
+            if not message.get("tool_calls"):
                 return Turn(message["content"], messages)
-            for call in answer.tool_calls:
-                result = await _run_tool(client, call.function.name, call.function.arguments)
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            for call in message["tool_calls"]:
+                result = await _run_tool(client, call["function"]["name"], call["function"]["arguments"])
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
     messages.append({"role": "assistant", "content": OUT_OF_ROUNDS})
     return Turn(OUT_OF_ROUNDS, messages)
 
@@ -130,16 +135,19 @@ async def _system_prompt(client: Client) -> str:
 
 
 async def _user_changes(client: Client) -> str:
-    """Return a note with what the user set since the model's last action, or nothing.
+    """Return a note with the current settings that the user set after the model did, or nothing.
 
     Models trust the conversation more than the system prompt, so they would go on with their own older values.
     """
-    changes: dict[str, Any] = {}
-    actions = (await client.call_tool("get_history", {})).structured_content["result"]
-    for action in reversed(actions):
-        if action["source"] == "llm":
-            break
-        changes = {name: new for name, (_, new) in action["changes"].items()} | changes
+    names: set[str] = set()
+    for action in (await client.call_tool("get_history", {"limit": HISTORY_LIMIT})).structured_content["result"]:
+        if action["source"] == "ui":
+            names.update(action["changes"])
+        else:
+            names.difference_update(action["changes"])
+    state = (await client.call_tool("get_state", {})).structured_content
+    current = state["lattice"] | state["lattice"]["tile"] | state["viewer"]
+    changes = {name: value for name, value in current.items() if name in names}
     return f"(On the page I have set: {json.dumps(changes)})\n" if changes else ""
 
 
@@ -200,7 +208,7 @@ async def _ask(llm: openai.AsyncOpenAI, config: LLMConfig, messages: list, tools
     except openai.APITimeoutError as error:
         raise LLMError(f"The model did not answer within {config.timeout:g} seconds.") from error
     except openai.APIConnectionError as error:
-        raise LLMError(f"Cannot reach the model server at {config.base_url}.") from error
+        raise LLMError("Cannot reach the model server. Check LLM_BASE_URL.") from error
     except openai.APIStatusError as error:
         raise LLMError(f"The model server returned error {error.status_code} for model {config.model}.") from error
     if not getattr(completion, "choices", None):

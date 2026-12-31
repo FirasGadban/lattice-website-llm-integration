@@ -289,7 +289,7 @@ A short list works better for small local models, so one tool sets all geometry 
 | `lattice://samples` | Built-in surfaces and the modes they work in |
 | `lattice://workspace` | Same as `get_workspace` |
 
-Models do not read resources by themselves. The agent reads the first and third and puts them in the system prompt at the start of each turn. It also writes what the user set on the page since the model's last action next to the new message, because models trust the conversation more than the system prompt.
+Models do not read resources by themselves. The agent reads the first and third and puts them in the system prompt at the start of each turn. It also writes what the user set on the page after the model next to the new message, because models trust the conversation more than the system prompt.
 
 ### 5.3 Socket.IO events
 
