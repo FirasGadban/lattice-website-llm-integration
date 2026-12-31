@@ -79,10 +79,11 @@ def test_tool_call_changes_the_state_and_the_model_sees_the_result(model):
 
 
 def test_half_an_emoji_in_an_answer_is_replaced(model):
-    model.answers = [calls("bad\ud83d", {}), says("Done \ud83d") | {"reasoning": "\ud83d"}]
+    model.answers = [calls("bad\ud83d", {}), calls("set_parameters", {"changes": {"\ud83d": 1}}), says("Done \ud83d") | {"reasoning": "\ud83d"}]
     turn = send(model)
     assert (turn.reply, turn.history[-1]["reasoning"]) == ("Done ?", "?")
     assert "bad?" in turn.history[2]["content"]
+    assert turn.history[4]["content"].startswith("Error")
 
 
 def test_text_answer_changes_nothing(model):

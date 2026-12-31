@@ -116,7 +116,7 @@ async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, An
     return Turn(OUT_OF_ROUNDS, messages)
 
 
-def _encodable(message: dict[str, Any]) -> dict[str, Any]:
+def _encodable(message: Any) -> Any:
     """Replace half emojis, which some models send. They can be neither stored nor sent."""
     return json.loads(json.dumps(message, ensure_ascii=False).encode(errors="replace"))
 
@@ -181,7 +181,7 @@ def _limits_as_text(schema: Any) -> Any:
 async def _run_tool(client: Client, name: str, arguments: str) -> str:
     """Run one tool call and return the text for the model. Errors are text too, so the model can correct itself."""
     try:
-        parsed = json.loads(arguments or "{}")
+        parsed = _encodable(json.loads(arguments or "{}"))
     except json.JSONDecodeError as error:
         return f"Error: the arguments are not valid JSON ({error})."
     if not isinstance(parsed, dict):
