@@ -776,7 +776,7 @@ export function ToolPage() {
   const [showSettings, setShowSettings] = React.useState(false)
   const isChatStarted = isManual || chat.turns.length > 0
   const composerProps = {
-    isRunning: isRunning(chat.turns.at(-1)),
+    isRunning: chat.turns.some(isRunning),
     surfaces: fileNames,
     requiredFiles: CALC_MODE_DEFS[calcMode].requiredFilesCount,
     filesLocked: isCalculating,

@@ -64,13 +64,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
   }
   if (action.type === 'send') {
-    if (isRunning(last)) return state
+    if (state.turns.some(isRunning)) return state
     const turn: ChatTurn = { id: action.id, ask: action.text, reply: '', status: 'thinking', changes: [], files: [], isUnconfirmed: true }
     return { ...state, turns: [...state.turns, turn] }
   }
   if (!last) return state
   if (action.type === 'file') return replaceLast({ ...last, files: [...last.files, action.file] })
-  if (action.type === 'stop') return isRunning(last) ? replaceLast({ ...last, status: 'stopping' }) : state
+  if (action.type === 'stop') return { ...state, turns: state.turns.map(turn => isRunning(turn) ? { ...turn, status: 'stopping' } : turn) }
   if (action.type === 'refused') {
     if (last.id !== action.id || !last.isUnconfirmed) return state
     return replaceLast({ ...last, status: 'failed', error: action.message })
@@ -88,7 +88,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 export function useChat(backend: ChatBackend) {
   const [chat, dispatch] = React.useReducer(chatReducer, EMPTY_CHAT)
   const { isOn, conversationId, turns } = chat
-  const last = turns.at(-1)
 
   React.useEffect(() => {
     const offOpened = backend.onWorkspaceOpened(answer => dispatch({ type: 'open', answer }))
@@ -98,13 +97,13 @@ export function useChat(backend: ChatBackend) {
   }, [backend])
 
   // An effect, not part of stop(): a new chat has no conversation_id to cancel until its first event arrives.
-  const stopping = last?.status === 'stopping'
+  const stopping = turns.some(({ status }) => status === 'stopping')
   React.useEffect(() => {
     if (stopping && conversationId) backend.cancelChat(conversationId)
   }, [backend, stopping, conversationId])
 
   const send = async (text: string) => {
-    if (isRunning(last)) return
+    if (turns.some(isRunning)) return
     // Not crypto.randomUUID(): it does not exist when the site is opened over plain http.
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
     dispatch({ type: 'send', id, text })

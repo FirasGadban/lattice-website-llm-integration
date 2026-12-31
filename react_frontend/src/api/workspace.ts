@@ -89,6 +89,7 @@ export class WorkspaceSync {
   sendChatMessage(message: ChatMessagePayload): Promise<Ack> {
     void this.sendChanges()
     return this.enqueue(async () => {
+      if (!this.isOpen) return { error: 'The chat is not connected yet. Try again.' }
       const before = this.synced
       // Set before the answer, because the changes of the model can overtake it.
       const sent = this.synced = withoutOtherSizes({ ...before, ...this.page })

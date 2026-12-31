@@ -48,6 +48,8 @@ describe('chatReducer', () => {
     expect(failed.turns[0]).toMatchObject({ status: 'failed', error: 'No answer' })
     const state = receive(refuse(send(failed, 'm2'), 'm2'), 'm1', { type: 'status', state: 'thinking' })
     expect(isRunning(state.turns[0])).toBe(true)
+    expect(send(state, 'm3')).toBe(state)
+    expect(chatReducer(state, { type: 'stop' }).turns).toMatchObject([{ status: 'stopping' }, { status: 'failed' }])
     const done = receive(state, 'm1', { type: 'done', text: 'Hi' })
     expect(done.turns).toMatchObject([{ status: 'done', reply: 'Hi', error: undefined }, { status: 'failed' }])
   })

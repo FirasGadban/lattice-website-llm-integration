@@ -187,6 +187,20 @@ it('keeps what the user changed while the connection was gone', async () => {
   expect(sent()[1]).toEqual({ type: 'set_fields', changes: { nt1: 3 } })
 })
 
+it('refuses a message until the workspace is open again, so an offline change is not lost', async () => {
+  open('w1', PAGE)
+  sendUiAction.mockResolvedValueOnce({ error: 'offline' })
+  sync.setPage({ ...PAGE, nt1: 3 })
+  await wait()
+  server.connect()
+  expect((await sync.sendChatMessage({ message_id: 'm1', text: 'half of that' })).error).toBeTruthy()
+  expect(sendChatMessage).not.toHaveBeenCalled()
+  open('w1', PAGE)
+  expect(shown).toEqual([])
+  await wait()
+  expect(sent()[1]).toEqual({ type: 'set_fields', changes: { nt1: 3 } })
+})
+
 it('sends a waiting change before undo and returns the server\'s answer', async () => {
   open('w1', PAGE)
   sync.setPage({ ...PAGE, nt1: 3 })
