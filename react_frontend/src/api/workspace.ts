@@ -88,7 +88,14 @@ export class WorkspaceSync {
 
   sendChatMessage(message: ChatMessagePayload): Promise<Ack> {
     void this.sendChanges()
-    return this.enqueue(() => this.transport.sendChatMessage({ ...message, settings: this.page }))
+    return this.enqueue(async () => {
+      const before = this.synced
+      // Set before the answer, because the changes of the model can overtake it.
+      const sent = this.synced = withoutOtherSizes({ ...before, ...this.page })
+      const answer = await this.transport.sendChatMessage({ ...message, settings: this.page })
+      if (answer.error && this.synced === sent) this.synced = before
+      return answer
+    })
   }
 
   /** Queued, so that it cannot overtake the message that it cancels. */
@@ -120,10 +127,10 @@ export class WorkspaceSync {
   private receive(changes: WorkspaceChanges): void {
     const synced = this.synced ?? {}
     const isUnsent = (name: string) => name in this.page && !isSame(this.page[name], synced[name])
-    // A size has no meaning without its tile, so the tile and its sizes are kept or replaced together.
-    const keepsTile = TILE_FIELDS.some(isUnsent)
+    // A size has no meaning without its tile, so with an unsent one the page also keeps its tile and all the sizes.
+    const keepsTile = TILE_FIELDS.some(isUnsent) && this.page.tile_type !== (changes.tile_type ?? synced.tile_type)
     const news = Object.fromEntries(Object.entries(changes).filter(([name, value]) =>
-      !(TILE_FIELDS.includes(name) ? keepsTile : isUnsent(name)) && !isSame(this.page[name], value)))
+      !(keepsTile && TILE_FIELDS.includes(name)) && !isUnsent(name) && !isSame(this.page[name], value)))
     this.synced = withoutOtherSizes({ ...synced, ...changes })
     this.sendSoon()
     if (Object.keys(news).length === 0) return

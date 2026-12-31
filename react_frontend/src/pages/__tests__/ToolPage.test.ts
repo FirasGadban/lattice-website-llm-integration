@@ -177,7 +177,7 @@ it('sends every setting with a message, by the names that the server uses', asyn
     settings: {
       calc_mode: 'extrusion', surfaces: [], extrude_length: 10, nt1: 1, nt2: 1, nt3: 10, g1: 1, g2: 1,
       tile_type: 'cross', outer_radius: 0.15, inner_radius: 0.05,
-      mesh_color: expect.any(String), background_color: '#fff', shading_mode: expect.any(String),
+      mesh_color: expect.any(String), background_color: '#ffffff', shading_mode: expect.any(String),
       specular_gray: expect.any(Number), shininess: expect.any(Number), camera_mode: 'perspective',
     },
   })

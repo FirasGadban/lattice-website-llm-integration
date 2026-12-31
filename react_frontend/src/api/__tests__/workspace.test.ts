@@ -112,6 +112,32 @@ it('keeps the tile and its sizes together when the chat changes the tile during 
   expect(sent()).toEqual([{ type: 'set_fields', changes: { ...DIAGONAL, center_size: 0.4 } }])
 })
 
+it('shows a size from the chat while the user changes another size of the same tile', async () => {
+  open('w1', PAGE)
+  sync.setPage({ ...PAGE, center_size: 0.4 })
+  server.patch({ changes: { end_arm_size: 0.3 } })
+  expect(shown).toEqual([{ end_arm_size: 0.3 }])
+  await wait()
+  expect(sent()).toEqual([{ type: 'set_fields', changes: { center_size: 0.4 } }])
+})
+
+it('lets the chat change a value that only the message brought to the server', async () => {
+  open('w1', PAGE)
+  sendChatMessage.mockImplementationOnce(async () => {
+    server.patch({ changes: { nt2: 4 } })
+    return {}
+  })
+  sendUiAction.mockImplementationOnce(async () => {
+    sync.setPage({ ...PAGE, nt1: 3, nt2: 8 })
+    return {}
+  })
+  sync.setPage({ ...PAGE, nt1: 3 })
+  await sync.sendChatMessage({ message_id: 'm1', text: 'half of that' })
+  expect(shown).toEqual([{ nt2: 4 }])
+  await wait()
+  expect(sent()).toEqual([{ type: 'set_fields', changes: { nt1: 3 } }])
+})
+
 it('sends the other settings while the user types a color', async () => {
   const page = { ...PAGE, mesh_color: '#00aaff' }
   sync.setPage(page)

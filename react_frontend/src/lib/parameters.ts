@@ -27,7 +27,7 @@ export const DEFAULT_TILE_MENU_OPEN = true
 export const INITIAL_VIEWER_RESET_KEY = 'initial'
 
 export const DEFAULT_MODEL_COLOR = "#00aaff"
-export const DEFAULT_BACKGROUND_COLOR = "#fff"
+export const DEFAULT_BACKGROUND_COLOR = "#ffffff"
 
 export const NORMAL = 'normal'
 export const GOURAUD = 'gouraud'

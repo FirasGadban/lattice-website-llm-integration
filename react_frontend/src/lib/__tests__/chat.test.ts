@@ -4,6 +4,7 @@ import { createFakeChat } from '../../api/fakeChat'
 import type { ChatEventBody, WorkspaceOpenedPayload } from '../../api/types'
 
 const send = (state: ChatState, id: string) => chatReducer(state, { type: 'send', id, text: 'hello' })
+const refuse = (state: ChatState, id: string) => chatReducer(state, { type: 'refused', id, message: 'No answer' })
 const receive = (state: ChatState, id: string, ...bodies: ChatEventBody[]) =>
   bodies.reduce((s, body) => chatReducer(s, { type: 'event', event: { conversation_id: 'c1', message_id: id, ...body } }), state)
 
@@ -36,18 +37,24 @@ describe('chatReducer', () => {
   it('ignores late events and events of other messages', () => {
     const failed = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'error', message: 'No answer' })
     expect(failed.turns[0]).toMatchObject({ status: 'failed', error: 'No answer' })
-    const done = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'done', text: 'Hi' })
-    expect(receive(done, 'm1', { type: 'error', message: 'No answer' })).toBe(done)
+    expect(receive(failed, 'm1', { type: 'status', state: 'thinking' })).toBe(failed)
 
     const second = send(failed, 'm2')
     expect(receive(second, 'm1', { type: 'delta', text: 'late' })).toBe(second)
   })
 
-  it('goes on with a message that the server answers late', () => {
-    const failed = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'error', message: 'No answer' })
-    const state = receive(failed, 'm1', { type: 'status', state: 'thinking' })
+  it('goes on with a message that the server answers late, also after a newer one', () => {
+    const failed = refuse(send(EMPTY_CHAT, 'm1'), 'm1')
+    expect(failed.turns[0]).toMatchObject({ status: 'failed', error: 'No answer' })
+    const state = receive(refuse(send(failed, 'm2'), 'm2'), 'm1', { type: 'status', state: 'thinking' })
     expect(isRunning(state.turns[0])).toBe(true)
-    expect(receive(state, 'm1', { type: 'done', text: 'Hi' }).turns[0]).toMatchObject({ status: 'done', reply: 'Hi', error: undefined })
+    const done = receive(state, 'm1', { type: 'done', text: 'Hi' })
+    expect(done.turns).toMatchObject([{ status: 'done', reply: 'Hi', error: undefined }, { status: 'failed' }])
+  })
+
+  it('does not give up a message that the server already works on', () => {
+    const state = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'status', state: 'thinking' })
+    expect(refuse(state, 'm1')).toBe(state)
   })
 
   it('shows the stored conversation after a reload, or none when the chat is off', () => {

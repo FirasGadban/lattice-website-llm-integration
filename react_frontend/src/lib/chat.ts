@@ -14,6 +14,8 @@ export interface ChatTurn {
   changes: ChatChange[]
   files: ExportReadyPayload[]
   error?: string
+  /** The server has not said anything about this message yet. */
+  isUnconfirmed?: boolean
 }
 
 export interface ChatState {
@@ -26,6 +28,7 @@ export interface ChatState {
 export type ChatAction =
   | { type: 'open'; answer: WorkspaceOpenedPayload }
   | { type: 'send'; id: string; text: string }
+  | { type: 'refused'; id: string; message: string }
   | { type: 'stop' }
   | { type: 'event'; event: ChatEvent }
   | { type: 'file'; file: ExportReadyPayload }
@@ -45,7 +48,6 @@ function applyEvent(turn: ChatTurn, event: ChatEvent): ChatTurn {
   }
 }
 
-/** One message runs at a time, so only the last turn can change. */
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   const last = state.turns.at(-1)
   const replaceLast = (turn: ChatTurn): ChatState => ({ ...state, turns: [...state.turns.slice(0, -1), turn] })
@@ -63,18 +65,24 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   }
   if (action.type === 'send') {
     if (isRunning(last)) return state
-    const turn: ChatTurn = { id: action.id, ask: action.text, reply: '', status: 'thinking', changes: [], files: [] }
+    const turn: ChatTurn = { id: action.id, ask: action.text, reply: '', status: 'thinking', changes: [], files: [], isUnconfirmed: true }
     return { ...state, turns: [...state.turns, turn] }
   }
   if (!last) return state
   if (action.type === 'file') return replaceLast({ ...last, files: [...last.files, action.file] })
   if (action.type === 'stop') return isRunning(last) ? replaceLast({ ...last, status: 'stopping' }) : state
+  if (action.type === 'refused') {
+    if (last.id !== action.id || !last.isUnconfirmed) return state
+    return replaceLast({ ...last, status: 'failed', error: action.message })
+  }
   const { event } = action
-  // The server may still answer a message after the page stopped waiting for it.
-  const isLate = last.status === 'failed' && event.type !== 'error'
-  if (event.message_id !== last.id || !(isRunning(last) || isLate)) return state
-  const turn: ChatTurn = isLate ? { ...last, status: 'thinking', error: undefined } : last
-  return { ...replaceLast(applyEvent(turn, event)), conversationId: event.conversation_id }
+  const index = state.turns.findIndex(({ id }) => id === event.message_id)
+  const turn = state.turns[index]
+  if (!turn || !(isRunning(turn) || turn.isUnconfirmed)) return state
+  // The server can answer a message after the page stopped waiting for it, so a failed one goes on.
+  const status = turn.status === 'failed' ? 'thinking' : turn.status
+  const next = applyEvent({ ...turn, status, error: undefined, isUnconfirmed: undefined }, event)
+  return { ...state, conversationId: event.conversation_id, turns: state.turns.with(index, next) }
 }
 
 export function useChat(backend: ChatBackend) {
@@ -101,10 +109,7 @@ export function useChat(backend: ChatBackend) {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
     dispatch({ type: 'send', id, text })
     const { error } = await backend.sendChatMessage({ conversation_id: conversationId, message_id: id, text })
-    if (error) {
-      const event: ChatEvent = { type: 'error', message: error, conversation_id: conversationId ?? '', message_id: id }
-      dispatch({ type: 'event', event })
-    }
+    if (error) dispatch({ type: 'refused', id, message: error })
   }
 
   return { isOn, turns, send, stop: () => dispatch({ type: 'stop' }) }
