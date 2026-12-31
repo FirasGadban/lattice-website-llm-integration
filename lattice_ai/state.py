@@ -194,11 +194,7 @@ def apply_change(state: LatticeState, change: LatticeChange) -> LatticeState:
     The website's sliders can already hold unsafe values. An unrelated change still applies
     then, but no change may break a safety rule or make a broken one worse.
     """
-    given = change.model_dump(exclude_none=True)
-    given["tile"] = _changed_tile(state.tile, given)
-    if given.get("calc_mode", state.calc_mode) != state.calc_mode:
-        given["surfaces"] = ()
-    new_state = state.model_copy(update=given)
+    new_state = merge_change(state, change)
     before = _broken_rules(state)
     refused = [
         message for rule, (excess, message) in _broken_rules(new_state).items()
@@ -207,6 +203,18 @@ def apply_change(state: LatticeState, change: LatticeChange) -> LatticeState:
     if refused:
         raise ChangeRefused(" ".join(refused))
     return new_state
+
+
+def merge_change(state: LatticeState, change: LatticeChange) -> LatticeState:
+    """Return a new state with the change applied, also when it breaks a safety rule.
+
+    Raises ChangeRefused if a tile size does not belong to the tile.
+    """
+    given = change.model_dump(exclude_none=True)
+    given["tile"] = _changed_tile(state.tile, given)
+    if given.get("calc_mode", state.calc_mode) != state.calc_mode:
+        given["surfaces"] = ()
+    return state.model_copy(update=given)
 
 
 def _changed_tile(tile: Tile, given: dict[str, Any]) -> Tile:

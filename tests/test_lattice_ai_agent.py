@@ -26,11 +26,12 @@ def calls(name, arguments):
 
 @pytest.fixture
 def model():
-    """A fake model. Put its answers in `answers`; an integer is an HTTP error and a string is a web page. `requests` holds what it received."""
+    """A fake model. Put its answers in `answers`; an integer is an HTTP error, a string is a web page, and a function is called for its answer. `requests` holds what it received."""
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             fake.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             answer = fake.answers.pop(0) if len(fake.answers) > 1 else fake.answers[0]
+            answer = answer() if callable(answer) else answer
             failed = isinstance(answer, int)
             body = {"error": {"message": "secret-key"}} if failed else {
                 "id": "1", "object": "chat.completion", "created": 0, "model": "fake",

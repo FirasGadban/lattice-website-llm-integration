@@ -2,6 +2,8 @@
 
 Run `python -m lattice_ai.mcp_server` to serve the tools over stdio.
 """
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any
 
 from mcp.server import MCPServer
@@ -52,6 +54,17 @@ def make_server(workspace: Workspace) -> MCPServer:
     return server
 
 
+@contextmanager
+def changing(workspace: Workspace, tool: str) -> Iterator[None]:
+    """Keep the user from changing the settings while `tool` does, and tell the model when its change is refused."""
+    with workspace.lock:
+        try:
+            yield
+        except ChangeRefused as error:
+            workspace.refuse("llm", tool, str(error))
+            raise ToolError(f"Nothing was changed. {error}") from error
+
+
 def _add_setting_tools(server: MCPServer, workspace: Workspace) -> None:
     """Register the tools that read and change the settings."""
 
@@ -64,18 +77,16 @@ def _add_setting_tools(server: MCPServer, workspace: Workspace) -> None:
     @server.tool()
     async def set_parameters(changes: LatticeChange) -> Outcome:
         """Change one or more lattice settings in one step. If any part is not allowed, nothing changes."""
-        try:
+        with changing(workspace, "set_parameters"):
             lattice = apply_change(workspace.lattice, changes)
-        except ChangeRefused as error:
-            workspace.refuse("llm", "set_parameters", str(error))
-            raise ToolError(f"Nothing was changed. {error}") from error
-        return _outcome(workspace, workspace.change("llm", "set_parameters", lattice=lattice))
+            return _outcome(workspace, workspace.change("llm", "set_parameters", lattice=lattice))
 
     @server.tool()
     async def set_viewer(changes: ViewerChange) -> Outcome:
         """Change colors, shading or the camera. This never changes the geometry."""
-        viewer = apply_viewer_change(workspace.viewer, changes)
-        return _outcome(workspace, workspace.change("llm", "set_viewer", viewer=viewer))
+        with changing(workspace, "set_viewer"):
+            viewer = apply_viewer_change(workspace.viewer, changes)
+            return _outcome(workspace, workspace.change("llm", "set_viewer", viewer=viewer))
 
 
 def _add_history_tools(server: MCPServer, workspace: Workspace) -> None:
@@ -89,17 +100,20 @@ def _add_history_tools(server: MCPServer, workspace: Workspace) -> None:
     @server.tool()
     async def undo(steps: Steps = 1) -> Outcome:
         """Undo the latest changes, whether the user or the chat made them."""
-        return _outcome(workspace, workspace.undo("llm", steps))
+        with changing(workspace, "undo"):
+            return _outcome(workspace, workspace.undo("llm", steps))
 
     @server.tool()
     async def redo(steps: Steps = 1) -> Outcome:
         """Repeat changes that were undone."""
-        return _outcome(workspace, workspace.redo("llm", steps))
+        with changing(workspace, "redo"):
+            return _outcome(workspace, workspace.redo("llm", steps))
 
     @server.tool()
     async def reset(scope: Scope) -> Outcome:
         """Return to the defaults: "viewer" for colors, shading and camera only, or "all" for everything."""
-        return _outcome(workspace, workspace.reset("llm", scope))
+        with changing(workspace, "reset"):
+            return _outcome(workspace, workspace.reset("llm", scope))
 
 
 def _outcome(workspace: Workspace, changes: dict[str, Any]) -> Outcome:

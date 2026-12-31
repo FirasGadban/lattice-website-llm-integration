@@ -14,6 +14,7 @@ import logging
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from io import BytesIO
+from pathlib import Path
 from flask_cors import CORS
 from dotenv import load_dotenv
 
@@ -22,6 +23,8 @@ from ctypes import c_int, c_double
 from calc_queue import CalcQueueManager, Job
 from dll_instance import DllInstance, prepare_background_dll_copy, assert_distinct_dll_instances
 from dll_lane import BackgroundDllLane
+from lattice_ai.agent import LLMConfig, LLMError
+from lattice_ai.web import register_chat
 
 from flask import Flask, render_template, send_file, jsonify, request
 from flask_socketio import SocketIO, emit
@@ -768,6 +771,14 @@ def on_disconnect(reason=None):
         DOWNLOAD_CACHE.pop(token, None)
     client_state.pop(sid, None)
     clean_session(sid, token)
+
+
+try:
+    _llm_config = LLMConfig.from_env()
+except LLMError as _exc:
+    _llm_config = None
+    logger.info(f"The chat is off. {_exc}")
+register_chat(socketio, _llm_config, Path(_BASE_DIR) / 'llm_data' / 'lattice.db')
 
 
 def _log_calc_step(silent: bool, msg: str, sid) -> None:

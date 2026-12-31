@@ -2,11 +2,10 @@
 from typing import Annotated
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from lattice_ai.engine import SURFACES_NEEDED
-from lattice_ai.mcp_server import Outcome
+from lattice_ai.mcp_server import Outcome, changing
 from lattice_ai.state import CalcMode, ChangeRefused, LatticeChange, apply_change, safety_problems
 from lattice_ai.workspace import Workspace
 
@@ -53,15 +52,12 @@ def register_surface_tools(server: MCPServer, workspace: Workspace) -> None:
 
     @server.tool(description=SELECT_DESCRIPTION)
     async def select_surfaces(calc_mode: CalcMode, surface_ids: SurfaceIds, settings: OtherSettings) -> Outcome:
-        try:
+        with changing(workspace, "select_surfaces"):
             if problem := _problem(calc_mode, surface_ids):
                 raise ChangeRefused(problem)
             lattice = apply_change(workspace.lattice, settings)
-        except ChangeRefused as error:
-            workspace.refuse("llm", "select_surfaces", str(error))
-            raise ToolError(f"Nothing was changed. {error}") from error
-        lattice = lattice.model_copy(update={"calc_mode": calc_mode, "surfaces": tuple(surface_ids)})
-        changes = workspace.change("llm", "select_surfaces", lattice=lattice)
+            lattice = lattice.model_copy(update={"calc_mode": calc_mode, "surfaces": tuple(surface_ids)})
+            changes = workspace.change("llm", "select_surfaces", lattice=lattice)
         return Outcome(changed=changes, build_blockers=safety_problems(lattice))
 
 
