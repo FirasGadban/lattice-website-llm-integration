@@ -118,6 +118,19 @@ def test_next_turn_includes_the_conversation(model):
     assert sent == ["first", "first answer", "second"]
 
 
+def test_next_message_says_what_the_user_set_since_the_models_last_action(model):
+    workspace = Workspace()
+    model.answers = [calls("set_parameters", {"changes": {"nt1": 2, "nt2": 3}}), says("Done.")]
+    history = send(model, "more tiles", workspace).history
+    workspace.change("ui", "edit", lattice=workspace.lattice.model_copy(update={"nt2": 5}))
+    workspace.change("ui", "edit", lattice=workspace.lattice.model_copy(update={"nt2": 8}))
+    history = send(model, "half of that in Y", workspace, history).history
+    assert model.requests[-1]["messages"][-1]["content"] == '(On the page I have set: {"nt2": 8})\nhalf of that in Y'
+    workspace.change("llm", "set_parameters", lattice=workspace.lattice.model_copy(update={"nt2": 4}))
+    send(model, "thanks", workspace, history)
+    assert model.requests[-1]["messages"][-1]["content"] == "thanks"
+
+
 def test_long_conversation_keeps_only_the_latest_whole_turns(model):
     turn = [{"role": "user", "content": "change"}, calls("get_state", {}),
             {"role": "tool", "tool_call_id": "c1", "content": "{}"}, says("done")]

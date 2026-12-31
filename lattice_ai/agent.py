@@ -84,6 +84,8 @@ async def run_turn(config: LLMConfig, client: Client, history: list[dict[str, An
     """
     system = {"role": "system", "content": await _system_prompt(client)}
     tools = await _openai_tools(client)
+    if history:
+        text = await _user_changes(client) + text
     messages = [*_recent(history), {"role": "user", "content": text}]
     async with openai.AsyncOpenAI(
         base_url=config.base_url, api_key=config.api_key, timeout=config.timeout, max_retries=MAX_RETRIES
@@ -115,6 +117,20 @@ async def _system_prompt(client: Client) -> str:
     state = await client.call_tool("get_state", {})
     history = await client.call_tool("get_history", {})
     return SYSTEM_PROMPT.format(state=_text(state), history=_text(history) or "none")
+
+
+async def _user_changes(client: Client) -> str:
+    """Return a note with what the user set since the model's last action, or nothing.
+
+    Models trust the conversation more than the system prompt, so they would go on with their own older values.
+    """
+    changes: dict[str, Any] = {}
+    actions = (await client.call_tool("get_history", {})).structured_content["result"]
+    for action in reversed(actions):
+        if action["source"] == "llm":
+            break
+        changes = {name: new for name, (_, new) in action["changes"].items()} | changes
+    return f"(On the page I have set: {json.dumps(changes)})\n" if changes else ""
 
 
 async def _openai_tools(client: Client) -> list[dict[str, Any]]:
