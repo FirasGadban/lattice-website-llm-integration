@@ -97,6 +97,18 @@ def test_model_receives_the_tools_the_settings_and_the_latest_actions(model):
     assert '"nt1":[1,7]' in prompt, "what the user changed outside the chat"
 
 
+def test_local_servers_cannot_force_a_different_value_or_a_second_call(model):
+    model.answers = [says("ok")]
+    send(model)
+    tools = {tool["function"]["name"]: tool["function"]["parameters"] for tool in model.requests[0]["tools"]}
+    assert '"minimum"' not in json.dumps(tools) and '"maximum"' not in json.dumps(tools)
+    fields = tools["set_parameters"]["$defs"]["LatticeChange"]["properties"]
+    assert "Allowed: 1 to 10." in json.dumps(fields["nt1"])
+    order = list(fields)
+    spoken = ["extrude_length", "tile_type", "nt1", "nt3", "outer_radius", "g2"]
+    assert sorted(spoken, key=order.index) == spoken
+
+
 def test_next_turn_includes_the_conversation(model):
     model.answers = [says("first answer"), says("second answer")]
     first = send(model, "first")

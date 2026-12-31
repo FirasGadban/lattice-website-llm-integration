@@ -101,14 +101,13 @@ class LatticeState(_Settings):
 class LatticeChange(_Settings):
     """The lattice fields to change. Leave out every field that stays the same."""
 
+    # llama.cpp makes the model write the fields in this order. A field it skipped needs a second call, so keep the usual spoken order.
     calc_mode: CalcMode | None = None
     extrude_length: ExtrudeLength | None = None
+    tile_type: TileType | None = None
     nt1: TilesX | None = None
     nt2: TilesY | None = None
     nt3: TilesZ | None = None
-    g1: GradingStart | None = None
-    g2: GradingEnd | None = None
-    tile_type: TileType | None = None
     outer_radius: OuterRadius | None = None
     inner_radius: InnerRadius | None = None
     center_size: CenterSize | None = None
@@ -116,6 +115,8 @@ class LatticeChange(_Settings):
     arm_smoothing: ArmSmoothing | None = None
     cross_radius: CrossRadius | None = None
     diagonal_relative_radius: DiagonalRelativeRadius | None = None
+    g1: GradingStart | None = None
+    g2: GradingEnd | None = None
 
 
 def _long_hex(color: str) -> str:
