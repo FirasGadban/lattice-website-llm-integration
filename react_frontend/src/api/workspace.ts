@@ -13,6 +13,8 @@ export type WorkspaceTransport = Pick<LatticeSocketClient,
 type Settings = Record<string, unknown>
 
 const TILE_SIZES = Object.values(TILE_DEFS).flatMap(tile => tile.sliders.map(({ field }) => field as string))
+const TILE_FIELDS = ['tile_type', ...TILE_SIZES]
+const COLORS = ['mesh_color', 'background_color']
 
 /** The settings without the sizes of other tiles. */
 function withoutOtherSizes(settings: Settings): Settings {
@@ -72,8 +74,10 @@ export class WorkspaceSync {
 
   /** Report all the settings that the page shows. They are sent when the user pauses or releases the slider. */
   setPage(settings: WorkspaceChanges): void {
-    this.page = settings
-    this.synced ??= settings
+    // A half-typed color would make the server refuse the other settings too, so the last whole one stays.
+    this.page = Object.fromEntries(Object.entries(settings).map(([name, value]) =>
+      [name, COLORS.includes(name) && !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value as string) ? this.page[name] : value]))
+    this.synced ??= this.page
     this.sendSoon()
   }
 
@@ -115,11 +119,13 @@ export class WorkspaceSync {
 
   private receive(changes: WorkspaceChanges): void {
     const synced = this.synced ?? {}
-    const news = Object.fromEntries(Object.entries(changes).filter(([name, value]) => {
-      const isUnsent = name in this.page && !isSame(this.page[name], synced[name])
-      return !isUnsent && !isSame(this.page[name], value)
-    }))
+    const isUnsent = (name: string) => name in this.page && !isSame(this.page[name], synced[name])
+    // A size has no meaning without its tile, so the tile and its sizes are kept or replaced together.
+    const keepsTile = TILE_FIELDS.some(isUnsent)
+    const news = Object.fromEntries(Object.entries(changes).filter(([name, value]) =>
+      !(TILE_FIELDS.includes(name) ? keepsTile : isUnsent(name)) && !isSame(this.page[name], value)))
     this.synced = withoutOtherSizes({ ...synced, ...changes })
+    this.sendSoon()
     if (Object.keys(news).length === 0) return
     this.page = withoutOtherSizes({ ...this.page, ...news })
     this.applyToPage(news)

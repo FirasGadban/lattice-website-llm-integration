@@ -36,10 +36,18 @@ describe('chatReducer', () => {
   it('ignores late events and events of other messages', () => {
     const failed = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'error', message: 'No answer' })
     expect(failed.turns[0]).toMatchObject({ status: 'failed', error: 'No answer' })
-    expect(receive(failed, 'm1', { type: 'status', state: 'thinking' })).toBe(failed)
+    const done = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'done', text: 'Hi' })
+    expect(receive(done, 'm1', { type: 'error', message: 'No answer' })).toBe(done)
 
     const second = send(failed, 'm2')
     expect(receive(second, 'm1', { type: 'delta', text: 'late' })).toBe(second)
+  })
+
+  it('goes on with a message that the server answers late', () => {
+    const failed = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'error', message: 'No answer' })
+    const state = receive(failed, 'm1', { type: 'status', state: 'thinking' })
+    expect(isRunning(state.turns[0])).toBe(true)
+    expect(receive(state, 'm1', { type: 'done', text: 'Hi' }).turns[0]).toMatchObject({ status: 'done', reply: 'Hi', error: undefined })
   })
 
   it('shows the stored conversation after a reload, or none when the chat is off', () => {

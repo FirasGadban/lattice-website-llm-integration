@@ -103,6 +103,26 @@ it('keeps a value that the user is changing when the chat changes the same one',
   expect(sent()).toEqual([{ type: 'set_fields', changes: { nt1: 5 } }])
 })
 
+it('keeps the tile and its sizes together when the chat changes the tile during a size change', async () => {
+  open('w1', PAGE)
+  sync.setPage({ ...PAGE, center_size: 0.4 })
+  server.patch({ changes: { nt2: 2, tile_type: 'cross', outer_radius: 0.2, inner_radius: 0.1 } })
+  expect(shown).toEqual([{ nt2: 2 }])
+  await wait()
+  expect(sent()).toEqual([{ type: 'set_fields', changes: { ...DIAGONAL, center_size: 0.4 } }])
+})
+
+it('sends the other settings while the user types a color', async () => {
+  const page = { ...PAGE, mesh_color: '#00aaff' }
+  sync.setPage(page)
+  open('w1', page)
+  sync.setPage({ ...page, mesh_color: '#ff', nt1: 3 })
+  await wait()
+  sync.setPage({ ...page, mesh_color: '#ff0', nt1: 3 })
+  await wait()
+  expect(sent().map(({ changes }) => changes)).toEqual([{ nt1: 3 }, { mesh_color: '#ff0' }])
+})
+
 it('sends a waiting change before a message, and all the settings with it', async () => {
   open('w1', PAGE)
   sync.setPage({ ...PAGE, nt2: 4 })

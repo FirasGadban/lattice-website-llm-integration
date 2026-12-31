@@ -68,10 +68,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   }
   if (!last) return state
   if (action.type === 'file') return replaceLast({ ...last, files: [...last.files, action.file] })
-  if (!isRunning(last)) return state
-  if (action.type === 'stop') return replaceLast({ ...last, status: 'stopping' })
-  if (action.event.message_id !== last.id) return state
-  return { ...replaceLast(applyEvent(last, action.event)), conversationId: action.event.conversation_id }
+  if (action.type === 'stop') return isRunning(last) ? replaceLast({ ...last, status: 'stopping' }) : state
+  const { event } = action
+  // The server may still answer a message after the page stopped waiting for it.
+  const isLate = last.status === 'failed' && event.type !== 'error'
+  if (event.message_id !== last.id || !(isRunning(last) || isLate)) return state
+  const turn: ChatTurn = isLate ? { ...last, status: 'thinking', error: undefined } : last
+  return { ...replaceLast(applyEvent(turn, event)), conversationId: event.conversation_id }
 }
 
 export function useChat(backend: ChatBackend) {
