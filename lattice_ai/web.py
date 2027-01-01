@@ -357,7 +357,8 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
             else:
                 reason = str(error) if isinstance(error, LLMError) else FAILED
                 end = {"status": "failed", "error": OFFLINE if isinstance(error, ModelOffline) else reason}
-                logger.error("[CHAT] a turn failed: %s: %s", type(error).__name__, reason)
+                # Only the kind of error: the message can name the model, and every visitor can read the log.
+                logger.error("[CHAT] a turn failed: %s", type(error.__cause__ or error).__name__)
         # A stopped turn can leave its build_lattice task behind.
         if tasks := asyncio.all_tasks(loop):
             for left in tasks:

@@ -242,14 +242,15 @@ def test_a_model_failure_reaches_the_user_and_the_next_message_works(open_tab, m
     assert (first["content"], "did not finish" in note["content"], second["content"]) == ("hi", True, "try again")
 
 
-@pytest.mark.parametrize("status", [401, 402, 500])
-def test_an_offline_model_gives_the_user_a_clear_message_and_the_log_the_reason(open_tab, model, caplog, status):  # noqa: F811
+@pytest.mark.parametrize(("status", "kind"), [
+    (401, "AuthenticationError"), (402, "APIStatusError"), (500, "InternalServerError")])
+def test_an_offline_model_gives_the_user_a_clear_message_and_the_log_the_kind_of_error(open_tab, model, caplog, status, kind):  # noqa: F811
     model.answers = [status]
     tab = open_tab()
     tab.say("hi")
     assert tab.ended()["message"] == OFFLINE
-    assert ("rejected the API key" if status == 401 else f"error {status}") in caplog.text
-    assert "secret-key" not in caplog.text
+    [failure] = [record.getMessage() for record in caplog.records if "a turn failed" in record.getMessage()]
+    assert failure == f"[CHAT] a turn failed: {kind}"
 
 
 @pytest.mark.parametrize("restarted", [False, True])
