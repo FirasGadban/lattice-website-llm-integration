@@ -40,6 +40,20 @@ test('the chat and the controls change the same settings', async ({ page }) => {
   await expect(y).toHaveValue('8');
 });
 
+test('a new chat keeps the settings', async ({ page }) => {
+  const send = await openChat(page);
+  await send('Set the Y tiles to 4');
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await expect(page.getByText('Set the Y tiles to 4')).toBeHidden();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByLabel('Y tiles')).toHaveValue('4');
+
+  await send('hello');
+  await page.reload();
+  await expect(page.getByText('hello', { exact: true })).toBeVisible();
+  await expect(page.getByText('Set the Y tiles to 4')).toBeHidden();
+});
+
 test('the chat builds and exports the same lattice as the page', async ({ page }) => {
   // Playwright cannot use the system's Save window, so the page falls back to a normal download.
   await page.addInitScript(() => Reflect.deleteProperty(window, 'showSaveFilePicker'));

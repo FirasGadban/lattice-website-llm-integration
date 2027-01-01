@@ -23,6 +23,7 @@ const meta: Meta<typeof ChatPanel> = {
     onStop: fn(),
     onFilesAdd: fn(),
     onFileRemove: fn(),
+    onNewChat: fn(),
     onDownload: fn(async () => {}),
   },
   render: args => <div style={{ display: 'grid', width: 408, height: 640 }}><ChatPanel {...args} /></div>,
