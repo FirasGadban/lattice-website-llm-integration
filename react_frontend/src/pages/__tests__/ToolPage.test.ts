@@ -488,6 +488,17 @@ it('does not pull the user down while they read earlier messages', async () => {
   expect(scroll).toHaveBeenCalled()
 })
 
+it('keeps the page usable when the model is offline', async () => {
+  await openConversation('thinking')
+  await pause()
+  await loadDisk()
+  await act(async () => server.chatEvent({ type: 'error', message: 'The AI model is offline', conversation_id: 'c1', message_id: 'm1' }))
+  expect(within(page).queryAllByText('The AI model is offline')).not.toEqual([])
+  server.calculate.mockClear()
+  await click('Make Lattice')
+  expect(server.calculate).toHaveBeenCalledOnce()
+})
+
 it('says why undo did nothing', async () => {
   await openChat()
   await click('Set it up by hand')

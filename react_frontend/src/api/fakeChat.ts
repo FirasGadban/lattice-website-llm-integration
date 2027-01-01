@@ -16,6 +16,7 @@ const SCRIPTS: [RegExp, Step[]][] = [
     { type: 'action', action_id: 'he', changes: [{ field: 'nt2', from: 1, to: 3 }] },
     ...reply('הגדלתי את מספר התאים בציר Y ל-3.'),
   ]],
+  [/offline/i, [{ type: 'error', message: 'The AI model is offline right now. You can keep working with Settings, or try again later.' }]],
   [/error|fail/i, [{ type: 'error', message: 'The model did not answer within 60 seconds.' }]],
   [/slow/i, reply('This answer is long on purpose, so that there is time to press Stop. '.repeat(8).trim())],
   [/export|download/i, [

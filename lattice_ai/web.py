@@ -23,7 +23,7 @@ from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
-from lattice_ai.agent import LLMConfig, LLMError, Turn, run_turn
+from lattice_ai.agent import LLMConfig, LLMError, ModelOffline, Turn, run_turn
 from lattice_ai.engine import SURFACES, BuildFailed, BuildRefused
 from lattice_ai.engine_tools import Engine, FileType, register_engine_tools
 from lattice_ai.mcp_server import make_server
@@ -42,6 +42,7 @@ SITE_BUSY = "The assistant is busy with other visitors. Try again in a minute."
 NOT_OPEN = "The chat is not connected. Reload the page."
 INTERRUPTED = "The server restarted during this request. Some of the changes may already be applied."
 FAILED = "Something went wrong during this request. Some of the changes may already be applied."
+OFFLINE = "The AI model is offline right now. You can keep working with Settings, or try again later."
 NO_PAGE = "The page did not answer, so the result is not known. The user may have closed or reloaded it."
 NOT_ONE_SURFACE = (
     "The file does not hold a single surface. It may have several shapes. The user needs a file with one surface."
@@ -354,8 +355,9 @@ def register_chat(socketio: SocketIO, config: LLMConfig | None, database: Path) 
             if task.cancelling():
                 end = {"status": "stopped"}
             else:
-                end = {"status": "failed", "error": str(error) if isinstance(error, LLMError) else FAILED}
-                logger.error("[CHAT] a turn failed: %s", type(error).__name__)
+                reason = str(error) if isinstance(error, LLMError) else FAILED
+                end = {"status": "failed", "error": OFFLINE if isinstance(error, ModelOffline) else reason}
+                logger.error("[CHAT] a turn failed: %s: %s", type(error).__name__, reason)
         # A stopped turn can leave its build_lattice task behind.
         if tasks := asyncio.all_tasks(loop):
             for left in tasks:

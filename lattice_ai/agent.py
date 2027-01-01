@@ -44,6 +44,10 @@ class LLMError(Exception):
     """The model could not answer. The message is safe to show to the user."""
 
 
+class ModelOffline(LLMError):
+    """The model server cannot be used now. The message is for the developer."""
+
+
 class RateLimited(LLMError):
     """The model server refuses requests for now. Free models do this often."""
 
@@ -202,15 +206,15 @@ async def _ask(llm: openai.AsyncOpenAI, config: LLMConfig, messages: list, tools
             model=config.model, messages=messages, tools=tools, tool_choice=tool_choice
         )
     except openai.AuthenticationError as error:
-        raise LLMError("The model server rejected the API key. Check LLM_API_KEY.") from error
+        raise ModelOffline("The model server rejected the API key. Check LLM_API_KEY.") from error
     except openai.RateLimitError as error:
         raise RateLimited("The model server is limiting requests. Wait a minute and try again.") from error
     except openai.APITimeoutError as error:
         raise LLMError(f"The model did not answer within {config.timeout:g} seconds.") from error
     except openai.APIConnectionError as error:
-        raise LLMError("Cannot reach the model server. Check LLM_BASE_URL.") from error
+        raise ModelOffline("Cannot reach the model server. Check LLM_BASE_URL.") from error
     except openai.APIStatusError as error:
-        raise LLMError(f"The model server returned error {error.status_code} for model {config.model}.") from error
+        raise ModelOffline(f"The model server returned error {error.status_code} for model {config.model}.") from error
     if not getattr(completion, "choices", None):
         raise LLMError("The model server sent no usable answer. Check LLM_BASE_URL, or try again.")
     return completion.choices[0].message
