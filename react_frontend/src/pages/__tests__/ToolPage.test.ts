@@ -21,6 +21,7 @@ const server = vi.hoisted(() => ({
   export: (() => {}) as (answer: (answer: ExportAnswer) => void) => void,
   uiAction: vi.fn(),
   chatMessage: vi.fn(),
+  cancelChat: vi.fn(),
   calculate: vi.fn(),
   calculateTile: vi.fn(),
   convert: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock('../../api/socketClient', () => {
   const socket = {
     calculate: server.calculate, calculateTile: server.calculateTile,
     onResult: (handler: typeof server.result) => { server.result = handler; return () => {} },
-    connected: true, openWorkspace: vi.fn(), sendUiAction: server.uiAction, sendChatMessage: server.chatMessage,
+    connected: true, openWorkspace: vi.fn(), sendUiAction: server.uiAction, sendChatMessage: server.chatMessage, cancelChat: server.cancelChat,
     onWorkspaceOpened: (handler: typeof server.opened) => {
       const others = server.opened
       server.opened = payload => { others(payload); handler(payload) }
@@ -434,6 +435,68 @@ it('reports that an upload replaced the sample, and does not send back what the 
   expect(server.uiAction.mock.calls.map(([action]) => action.changes)).toEqual([
     { surfaces: [] }, { camera_mode: 'orthographic' },
   ])
+})
+
+/** What the server sends after a reload, when it has this conversation. */
+const openConversation = (status = 'done') => act(async () => server.opened({
+  ...opened, conversation_id: 'c1',
+  turns: [{ id: 'm1', ask: 'my old message', reply: 'Hi', status, changes: [], files: [] }],
+}))
+
+it('starts a new chat and keeps the model and the settings', async () => {
+  await openConversation()
+  await pause()
+  await patch({ nt1: 4 })
+  await loadDisk()
+  await result({ silent: true, obj_gz_b64: meshTextToGzB64('v 0 0 0') })
+  const { layers } = server.viewer
+  server.viewer = {}
+  await click('New chat')
+  expect(within(page).queryByText('my old message')).toBeNull()
+  expect(layers).not.toEqual([])
+  expect(server.viewer.layers).toEqual(layers)
+  expect([tiles('X'), within(page).queryAllByText('Disk.igs').length]).toEqual(['4', 1])
+  const message = within(page).getByRole('textbox', { name: 'Message' })
+  expect(document.activeElement).toBe(message)
+  await act(() => userEvent.type(message, 'hello{Enter}'))
+  expect(server.chatMessage.mock.calls[0][0]).toMatchObject({ conversation_id: undefined, text: 'hello', settings: { nt1: 4 } })
+})
+
+it('goes on with an answer after a reload, and can stop it', async () => {
+  await openConversation('thinking')
+  expect(within(page).queryByText('my old message')).not.toBeNull()
+  expect((within(page).getByRole('button', { name: 'New chat' }) as HTMLButtonElement).disabled).toBe(true)
+  await click('Stop')
+  expect(server.cancelChat).toHaveBeenCalledWith('c1')
+})
+
+it('does not pull the user down while they read earlier messages', async () => {
+  let setEndInView: (isIntersecting: boolean) => void = () => {}
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(onChange: (entries: object[]) => void) { setEndInView = isIntersecting => onChange([{ isIntersecting }]) }
+    observe() {} disconnect() {}
+  })
+  const scroll = Element.prototype.scrollIntoView = vi.fn()
+  await openConversation('thinking')
+  const answer = () => act(async () => server.chatEvent({ type: 'delta', text: 'more', conversation_id: 'c1', message_id: 'm1' }))
+  scroll.mockClear()
+  setEndInView(false)
+  await answer()
+  expect(scroll).not.toHaveBeenCalled()
+  setEndInView(true)
+  await answer()
+  expect(scroll).toHaveBeenCalled()
+})
+
+it('keeps the page usable when the model is offline', async () => {
+  await openConversation('thinking')
+  await pause()
+  await loadDisk()
+  await act(async () => server.chatEvent({ type: 'error', message: 'The AI model is offline', conversation_id: 'c1', message_id: 'm1' }))
+  expect(within(page).queryAllByText('The AI model is offline')).not.toEqual([])
+  server.calculate.mockClear()
+  await click('Make Lattice')
+  expect(server.calculate).toHaveBeenCalledOnce()
 })
 
 it('says why undo did nothing', async () => {

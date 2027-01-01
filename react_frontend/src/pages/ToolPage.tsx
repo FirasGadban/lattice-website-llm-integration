@@ -871,6 +871,10 @@ export function ToolPage() {
   const [isManual, setIsManual] = React.useState(false)
   const [showSettings, setShowSettings] = React.useState(false)
   const isChatStarted = isManual || chat.turns.length > 0
+  const handleNewChat = () => {
+    setIsManual(true)  // the first screen would hide the model
+    chat.startNew()
+  }
   const composerProps = {
     isRunning: chat.turns.some(isRunning),
     surfaces: fileNames,
@@ -930,7 +934,7 @@ export function ToolPage() {
   return (
     <div className={!isChatOn ? undefined : isChatStarted ? 'chat-layout is-working' : 'chat-layout'}>
       {/* Outside the wrapper below, so that the chat stays usable during a build. */}
-      {isChatOn && isChatStarted && <ChatPanel {...composerProps} turns={chat.turns} onDownload={downloadChatFile} />}
+      {isChatOn && isChatStarted && <ChatPanel {...composerProps} turns={chat.turns} onNewChat={handleNewChat} onDownload={downloadChatFile} />}
       <div ref={appContentRef} className={isChatOn ? 'chat-page' : undefined} style={isChatOn ? undefined : pageStyle}>
       <Banner onClick={() => navigate('/')}/>
 

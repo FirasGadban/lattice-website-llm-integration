@@ -16,7 +16,7 @@ from test_lattice_ai_agent import calls, config_for, model, says  # noqa: F401 (
 
 from lattice_ai.agent import LLMConfig
 from lattice_ai.engine import SURFACES
-from lattice_ai.web import MAX_MESSAGE_LENGTH, MAX_RUNNING, register_chat
+from lattice_ai.web import MAX_MESSAGE_LENGTH, MAX_RUNNING, OFFLINE, register_chat
 from lattice_ai.workspace import Workspace
 
 DEFAULTS = Workspace().values() | {"surfaces": []}
@@ -240,6 +240,17 @@ def test_a_model_failure_reaches_the_user_and_the_next_message_works(open_tab, m
     assert tab.ended(count=2)["text"] == "Hello."
     _, first, note, second = model.requests[-1]["messages"]
     assert (first["content"], "did not finish" in note["content"], second["content"]) == ("hi", True, "try again")
+
+
+@pytest.mark.parametrize(("status", "kind"), [
+    (401, "AuthenticationError"), (402, "APIStatusError"), (500, "InternalServerError")])
+def test_an_offline_model_gives_the_user_a_clear_message_and_the_log_the_kind_of_error(open_tab, model, caplog, status, kind):  # noqa: F811
+    model.answers = [status]
+    tab = open_tab()
+    tab.say("hi")
+    assert tab.ended()["message"] == OFFLINE
+    [failure] = [record.getMessage() for record in caplog.records if "a turn failed" in record.getMessage()]
+    assert failure == f"[CHAT] a turn failed: {kind}"
 
 
 @pytest.mark.parametrize("restarted", [False, True])

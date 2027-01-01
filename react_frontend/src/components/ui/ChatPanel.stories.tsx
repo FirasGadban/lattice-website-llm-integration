@@ -23,6 +23,7 @@ const meta: Meta<typeof ChatPanel> = {
     onStop: fn(),
     onFilesAdd: fn(),
     onFileRemove: fn(),
+    onNewChat: fn(),
     onDownload: fn(async () => {}),
   },
   render: args => <div style={{ display: 'grid', width: 408, height: 640 }}><ChatPanel {...args} /></div>,
@@ -80,7 +81,7 @@ const conversationWith = (backend: ChatBackend): Story['render'] => function Con
   const chat = useChat(backend)
   return (
     <div style={{ display: 'grid', width: 408, height: 640 }}>
-      <ChatPanel {...args} turns={chat.turns} isRunning={isRunning(chat.turns.at(-1))} onSend={chat.send} onStop={chat.stop} />
+      <ChatPanel {...args} turns={chat.turns} isRunning={isRunning(chat.turns.at(-1))} onSend={chat.send} onStop={chat.stop} onNewChat={chat.startNew} />
     </div>
   )
 }
@@ -110,6 +111,10 @@ export const SampleConversation: Story = {
     await isReady()
     await userEvent.click(canvas.getByRole('button', { name: 'Download OBJ' }))
     await expect(args.onDownload).toHaveBeenCalledOnce()
+
+    await userEvent.click(canvas.getByRole('button', { name: 'New chat' }))
+    await expect(canvas.queryByText('Thin cross tiles')).toBeNull()
+    await expect(canvas.getByRole('textbox', { name: 'Message' })).toHaveFocus()
   },
 }
 
@@ -133,7 +138,7 @@ export const LongAnswerOnPhone: Story = {
     const chat = useChat(phoneBackend)
     return (
       <div style={{ paddingTop: 500 }}>
-        <ChatPanel {...args} turns={chat.turns} isRunning={isRunning(chat.turns.at(-1))} onSend={chat.send} onStop={chat.stop} />
+        <ChatPanel {...args} turns={chat.turns} isRunning={isRunning(chat.turns.at(-1))} onSend={chat.send} onStop={chat.stop} onNewChat={chat.startNew} />
       </div>
     )
   },

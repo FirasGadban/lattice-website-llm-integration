@@ -31,7 +31,8 @@
 .chat-starters img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
 .chat-starters span { padding: 0 16px 14px; }
 .chat-link { border: 0; padding: 0; background: none; cursor: pointer; color: #0459b0; font: 600 14px/1.5 var(--font-body); }
-.chat-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.chat-link:disabled { color: #6d7180; cursor: default; }
+.chat-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ── Message box ── */
 .chat-box { display: flex; flex-direction: column; gap: 8px; padding: 14px 12px 12px 18px; border-radius: 20px; background: var(--bg-primary); }
@@ -56,7 +57,8 @@
 
 /* ── Conversation ── */
 .chat-panel { grid-area: chat; display: flex; flex-direction: column; min-height: 0; background: var(--bg-primary); box-shadow: 2px 0 10px rgba(4, 44, 78, 0.08); z-index: 1; }
-.chat-panel h2 { flex: none; margin: 0; padding: 14px 20px 6px; font: 600 18px/1.4 var(--font-heading); }
+.chat-panel header { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 6px; }
+.chat-panel h2 { margin: 0; font: 600 18px/1.4 var(--font-heading); }
 .chat-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 12px 20px 20px; font-size: 15px; line-height: 1.55; scrollbar-width: thin; }
 .chat-muted { color: var(--text-secondary); }
 .chat-error { color: var(--text-error); font-weight: 500; }

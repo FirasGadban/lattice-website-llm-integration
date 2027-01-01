@@ -111,7 +111,7 @@ npm install
 npm run dev   # http://localhost:5173
 ```
 
-**Chat panel:** shown when the backend has a model (`LLM_*` in the root `.env.local`, see `docs/local_model.md`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "export", "surface" or Hebrew play different samples (`src/api/fakeChat.ts`).
+**Chat panel:** shown when the backend has a model (`LLM_*` in the root `.env.local`, see `docs/local_model.md`). To try it with sample answers and no model, put `VITE_CHAT=fake` in `react_frontend/.env.local`. Messages that contain "slow", "error", "offline", "export", "surface" or Hebrew play different samples (`src/api/fakeChat.ts`).
 
 **Storybook** (component development / visual testing):
 ```bash

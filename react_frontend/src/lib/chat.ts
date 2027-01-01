@@ -23,10 +23,13 @@ export interface ChatState {
   isOn: boolean
   conversationId?: string
   turns: ChatTurn[]
+  /** The user started a new chat. The server keeps the old one until it gets the next message. */
+  isNew?: boolean
 }
 
 export type ChatAction =
   | { type: 'open'; answer: WorkspaceOpenedPayload }
+  | { type: 'new' }
   | { type: 'send'; id: string; text: string }
   | { type: 'refused'; id: string; message: string }
   | { type: 'stop' }
@@ -55,6 +58,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   if (action.type === 'open') {
     const { answer } = action
     if (!answer.chat_on) return EMPTY_CHAT
+    if (state.isNew && !answer.turns.some(({ id }) => state.turns.some(turn => turn.id === id))) return state
     // A message that never reached the server stays, so that its text is not lost.
     const isUnsent = last && (isRunning(last) || last.status === 'failed') && !answer.turns.some(({ id }) => id === last.id)
     return {
@@ -63,6 +67,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       turns: isUnsent ? [...answer.turns, last] : answer.turns,
     }
   }
+  if (action.type === 'new') return { isOn: state.isOn, turns: [], isNew: true }
   if (action.type === 'send') {
     if (state.turns.some(isRunning)) return state
     const turn: ChatTurn = { id: action.id, ask: action.text, reply: '', status: 'thinking', changes: [], files: [], isUnconfirmed: true }
@@ -82,7 +87,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   // The server can answer a message after the page stopped waiting for it, so a failed one goes on.
   const status = turn.status === 'failed' ? 'thinking' : turn.status
   const next = applyEvent({ ...turn, status, error: undefined, isUnconfirmed: undefined }, event)
-  return { ...state, conversationId: event.conversation_id, turns: state.turns.with(index, next) }
+  return { ...state, isNew: undefined, conversationId: event.conversation_id, turns: state.turns.with(index, next) }
 }
 
 export function useChat(backend: ChatBackend) {
@@ -111,5 +116,5 @@ export function useChat(backend: ChatBackend) {
     if (error) dispatch({ type: 'refused', id, message: error })
   }
 
-  return { isOn, turns, send, stop: () => dispatch({ type: 'stop' }) }
+  return { isOn, turns, send, stop: () => dispatch({ type: 'stop' }), startNew: () => dispatch({ type: 'new' }) }
 }

@@ -74,6 +74,20 @@ describe('chatReducer', () => {
     expect(chatReducer(done, { type: 'open', answer }).turns).toEqual([])
   })
 
+  it('does not bring the old messages back after New chat, until the server has the new one', () => {
+    const old = receive(send(EMPTY_CHAT, 'm1'), 'm1', { type: 'done', text: 'Hi' })
+    const open = (state: ChatState, turns: ChatState['turns']) => chatReducer(state, { type: 'open', answer:
+      { chat_on: true, workspace_id: 'w', settings: {}, conversation_id: 'c1', turns } })
+    const fresh = open(chatReducer(old, { type: 'new' }), old.turns)
+    expect(fresh).toMatchObject({ isOn: false, turns: [] })
+    expect(fresh.conversationId).toBeUndefined()
+
+    const unsent = refuse(send(fresh, 'm2'), 'm2')
+    expect(open(unsent, old.turns).turns).toEqual(unsent.turns)
+    const [stored] = receive(send(fresh, 'm2'), 'm2', { type: 'done', text: 'New' }).turns
+    expect(open(unsent, [stored])).toMatchObject({ conversationId: 'c1', turns: [{ id: 'm2', reply: 'New' }] })
+  })
+
   it('refuses a second message while one is running', () => {
     const state = send(EMPTY_CHAT, 'm1')
     expect(send(state, 'm2')).toBe(state)

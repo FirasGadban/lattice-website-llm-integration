@@ -73,14 +73,16 @@ export function ChatStart({ error, onManual, ...composer }: ChatStartProps) {
 
 export interface ChatPanelProps extends ComposerProps {
   turns: ChatTurn[]
+  onNewChat: () => void
   onDownload: (file: ExportReadyPayload) => Promise<void>
 }
 
-export function ChatPanel({ turns, onDownload, ...composer }: ChatPanelProps) {
+export function ChatPanel({ turns, onNewChat, onDownload, ...composer }: ChatPanelProps) {
   // Follow new text only while its end is in view, so reading back is not interrupted.
   // The end marker works for both layouts: wide screens scroll the log, narrow ones the page.
   const endRef = React.useRef<HTMLDivElement>(null)
   const isEndInView = React.useRef(true)
+  const panelRef = React.useRef<HTMLElement>(null)
   const last = turns.at(-1)
 
   React.useEffect(() => {
@@ -96,8 +98,14 @@ export function ChatPanel({ turns, onDownload, ...composer }: ChatPanelProps) {
 
   return (
     // During a build, stay above the overlay: on phones it would cover the message box and its Stop button.
-    <section className="chat-panel" aria-label="Chat" style={composer.filesLocked ? { zIndex: 2001 } : undefined}>
-      <h2>Chat</h2>
+    <section ref={panelRef} className="chat-panel" aria-label="Chat" style={composer.filesLocked ? { zIndex: 2001 } : undefined}>
+      <header>
+        <h2>Chat</h2>
+        <button
+          type="button" className="chat-link" disabled={composer.isRunning || turns.length === 0}
+          onClick={() => { onNewChat(); panelRef.current?.querySelector('textarea')?.focus() }}
+        >New chat</button>
+      </header>
       <div className="chat-log" tabIndex={0} role="group" aria-label="Messages">
         {turns.length === 0 && <p className="chat-muted">Change anything in Settings, or just tell me what you want.</p>}
         {turns.map(turn => <Turn key={turn.id} turn={turn} onDownload={onDownload} />)}
